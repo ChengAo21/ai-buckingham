@@ -42,9 +42,9 @@ def render():
     with st.expander("Interactive data collapse", expanded=False):
         collapse_view(run, case_id)
         if published and case_id == "sandgrain":
-            prediction_view()
+            prediction_view(run["path"])
         if published and case_id == "pressure_gradient":
-            pressure_baseline_view()
+            pressure_baseline_view(run["path"])
 
     for stage_id in ("formulation", "dimensions", "planning"):
         section = sections.get(stage_id)
@@ -130,8 +130,8 @@ def collapse_view(run, case_id):
     table(frame, path.name, "case_collapse_download")
 
 
-def prediction_view():
-    folder = ROOT / "results" / "sandgrain_prediction"
+def prediction_view(run_dir):
+    folder = run_dir / "comparisons" / "roughness_prediction"
     frame = read_csv(folder / "predictions.csv")
     if frame.empty:
         return
@@ -163,8 +163,8 @@ def prediction_view():
     json_download("prediction comparison settings", read_json(folder / "manifest.json"), key="prediction_manifest")
 
 
-def pressure_baseline_view():
-    folder = ROOT / "results" / "pressure_gradient_baseline"
+def pressure_baseline_view(run_dir):
+    folder = run_dir / "comparisons" / "reynolds_baseline"
     frame = read_csv(folder / "baseline_points.csv")
     if frame.empty:
         return

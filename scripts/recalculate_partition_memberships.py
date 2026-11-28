@@ -4,6 +4,7 @@ The supplement is labeled as offline recalculation and is kept outside the
 original run. Counts, objectives and any selected labels must match the record.
 """
 from __future__ import annotations
+import argparse
 import inspect
 import json
 from pathlib import Path
@@ -14,6 +15,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "generated" / "regime_candidates")
+    args = parser.parse_args()
+    output = args.output_dir.resolve()
     import numpy as np
     from ai_buckingham.regimes import _cluster_by_gradient_similarity
     from ai_buckingham.artifacts import read_json, write_json, sha256_file
@@ -29,7 +34,7 @@ def main():
         candidates = detection.get("candidate_summary") or []
         if not candidates or not detection.get("surrogate_gradients"):
             continue
-        destination = ROOT / "results" / "regime_candidates" / manifest["case_id"] / manifest["run_id"]
+        destination = output / manifest["case_id"] / manifest["run_id"]
         if (destination / "manifest.json").exists():
             continue
         destination.mkdir(parents=True, exist_ok=True)

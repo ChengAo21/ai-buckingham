@@ -6,7 +6,7 @@ The included case results are stored under `results/cases/<case_id>/<run_id>/`. 
 
 For a complete presentation of a case, use **View results** on [GitHub Pages](https://chengao21.github.io/ai-buckingham/) or **Case results** in [Streamlit](https://ai-buckingham.streamlit.app/). These views use the saved system cards, selected relations and figures. The case notebook rebuilds the same HTML report offline; its final section runs a new analysis from the case data and configuration.
 
-`result.html` is the standalone case report. `report.html` retains the original run output, and `evidence/display_bundles.json` stores the rich displays used to build the case report. `plots/` contains the result figures in PNG, PDF and SVG formats. The report and numerical views read the selected run's files.
+`result.html` is the standalone case report. `evidence/display_bundles.json` stores the stage cards used to build it. `plots/` contains the result figures in PNG, PDF and SVG formats. The report and numerical views read the selected run's files.
 
 | Workflow stage | Files and fields to inspect |
 |---|---|

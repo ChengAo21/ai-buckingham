@@ -75,7 +75,7 @@ def write_json(path: Path, value: Any) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(portable(value), ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.write_text(json.dumps(portable(value), ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8", newline="\n")
     temporary.replace(path)
 
 
@@ -195,13 +195,17 @@ class RunRecorder:
             write_json(self.run_dir / "evidence" / f"node_{self.event_count:02d}_{re.sub('[^A-Za-z0-9_]', '_', node)}.json", update)
 
     def save_rich_outputs(self, outputs: list) -> None:
-        """Persist actual IPython display bundles, not reconstructed cards."""
+        """Persist final stage cards and save captured figures in the run."""
         for index, output in enumerate(outputs):
             data = output.get("data", {}) if isinstance(output, dict) else getattr(output, "data", {})
             if data:
                 self.rich_outputs.append(portable(data))
                 if "image/png" in data:
                     (self.run_dir / "plots" / f"display_{index:03d}.png").write_bytes(base64.b64decode(data["image/png"]))
+        from .reports import _sections_from_bundles, _standalone_html
+        html_outputs = [section["html"] for section in _sections_from_bundles(self.rich_outputs)]
+        html_outputs.extend(_standalone_html(self.rich_outputs))
+        self.rich_outputs = [{"text/html": content} for content in html_outputs]
         write_json(self.run_dir / "evidence" / "display_bundles.json", self.rich_outputs)
 
     def finalize(self, state: dict, status: str = "completed") -> dict:
@@ -260,22 +264,6 @@ class RunRecorder:
         self.export()
 
     def export(self) -> None:
-        state = portable(self.last_state)
-        report = str(state.get("final_report") or "")
-        intro = f"# AI Buckingham — {self.case_id}\n\nRun: `{self.run_dir.name}`  \nStatus: {self.manifest['status']}  \nMode: {self.mode}\n\n"
-        (self.run_dir / "report.md").write_text(intro + ("## Model output\n\n" if report else "") + report + "\n\nFull structured evidence is in state.json, events.jsonl and evidence/.\n", encoding="utf-8")
-        cards = []
-        for data in self.rich_outputs:
-            if "text/html" in data:
-                cards.append(data["text/html"])
-            elif "image/png" in data:
-                cards.append('<img style="max-width:100%" src="data:image/png;base64,' + data["image/png"] + '" alt="Recorded output">')
-            elif "text/plain" in data:
-                cards.append("<pre>" + html.escape(data["text/plain"]) + "</pre>")
-        rendered = "\n".join(cards) or (("<h2>Model output</h2>" if report else "") + "<pre>" + html.escape(report or "No rich display outputs were recorded for this run.") + "</pre>")
-        rendered += saved_figures_html(self.run_dir)
-        page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Buckingham — ' + html.escape(self.case_id) + '</title><style>body{font:16px/1.55 system-ui;margin:32px auto;max-width:1240px;padding:0 20px;color:#17202a}pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}.identity{padding:14px;border:1px solid #ccd7de;background:#f0f6f9}</style></head><body><h1>AI Buckingham — ' + html.escape(self.case_id) + '</h1><p class="identity">' + html.escape(self.manifest["interpretation"]) + '<br>Run: ' + html.escape(self.run_dir.name) + ' · Status: ' + html.escape(self.manifest["status"]) + '</p>' + rendered + '</body></html>'
-        (self.run_dir / "report.html").write_text(page, encoding="utf-8")
         from .reports import export_report
         export_report(self.run_dir, self.run_dir / "result.html")
 

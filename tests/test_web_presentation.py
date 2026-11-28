@@ -53,7 +53,7 @@ def test_trajectory_uses_matching_coefficients_and_conditional_surface_heights()
 
 @pytest.mark.parametrize("case_id", ["mhd", "blasius", "pressure_gradient", "rayleigh_benard", "laser_keyhole"])
 def test_paper_landscape_uses_all_exported_trajectory_points_and_true_endpoints(case_id):
-    folder = Path(__file__).resolve().parents[1] / "results/mi_landscapes" / case_id
+    folder = Path(__file__).resolve().parents[1] / "results/cases" / case_id / "mi_landscape"
     frame = pd.read_csv(folder / "response_surface.csv")
     history = pd.read_csv(next(folder.glob("*generation_history.csv")))
     trajectory = pd.read_csv(folder / "trajectory_surface.csv")

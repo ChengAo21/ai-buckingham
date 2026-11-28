@@ -17,4 +17,4 @@ Open `result.html` in the new `generated/cases/mhd/<run_id>/` directory. The not
 | Input data and numerical settings | `resolved_config.json` |
 | Complete state | `state.json` |
 | Stage records and optimizer history | `evidence/` |
-| Original system output | `report.html` |
+| HTML cards and figures | [result.html](result.html) |

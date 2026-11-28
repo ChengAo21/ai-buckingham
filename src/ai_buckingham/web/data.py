@@ -168,11 +168,14 @@ def scrub(value: Any) -> Any:
 
 def archive_bytes(folder: Path) -> bytes:
     output = io.BytesIO()
+    is_run = (folder / "manifest.json").is_file() and (folder / "state.json").is_file()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(folder.rglob("*")):
             if not path.is_file() or path.is_symlink():
                 continue
             relative = path.relative_to(folder)
+            if is_run and relative.as_posix() in {"notebook.ipynb", "report.html", "report.md", "result.html"}:
+                continue
             if any(part.startswith(".") or part in {"cache", "__pycache__"} for part in relative.parts):
                 continue
             if path.suffix.lower() in {".json", ".jsonl"}:
@@ -183,6 +186,9 @@ def archive_bytes(folder: Path) -> bytes:
                 archive.writestr(relative.as_posix(), payload)
             else:
                 archive.write(path, relative.as_posix())
+        if is_run:
+            from ..reports import render_report
+            archive.writestr("result.html", render_report(folder))
     return output.getvalue()
 
 

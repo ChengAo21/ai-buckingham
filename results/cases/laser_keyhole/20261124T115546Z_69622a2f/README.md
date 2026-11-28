@@ -17,4 +17,4 @@ Open `result.html` in the new `generated/cases/laser_keyhole/<run_id>/` director
 | Input data and numerical settings | `resolved_config.json` |
 | Complete state | `state.json` |
 | Stage records and optimizer history | `evidence/` |
-| Original system output | `report.html` |
+| HTML cards and figures | [result.html](result.html) |

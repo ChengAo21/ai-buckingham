@@ -78,10 +78,12 @@ def main():
                       "nullspace_max_residual":residual, "basis_dimension":B.shape[0], "actual_cma_generations":len(generations),
                       "local_workflows":len(local), "group_counts":[v["locked_count"] for v in local],
                       "similarity_types":[v["similarity_type"] for v in local],
-                      "candidate_partition_mode":"observed_during_execution" if (directory / "evidence" / "regime_candidates").exists() else "offline_recalculation_from_recorded_gradients",
+                      "candidate_partition_modes":sorted({read_json(path).get("mode", "unknown")
+                          for path in (directory / "evidence" / "regime_candidates").glob("*/manifest.json")}),
                       "notebook_and_saved_figures_match":True})
         failures.extend({"case_id":case["case_id"], "run_id":r["run_id"], "status":r["status"]} for r in case["runs"] if r["status"] != "completed")
-    comparison = read_json(ROOT / "results" / "sandgrain_prediction" / "manifest.json")
+    from ai_buckingham.notebook import published_run
+    comparison = read_json(published_run("sandgrain", ROOT) / "comparisons" / "roughness_prediction" / "manifest.json")
     if comparison.get("train_count") != 83 or comparison.get("test_count") != 21 or not comparison.get("learned_r2_matches_saved_run"):
         raise ValueError("Sandgrain comparison split or learned fit disagrees")
     report = {"status":"passed", "completed_cases":len(cases), "actual_cma_generations":generation_count,

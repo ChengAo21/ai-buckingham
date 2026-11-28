@@ -19,12 +19,52 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def plot_baseline(points, output: Path) -> None:
+    """Draw the saved baseline coordinates without recalculating them."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    markers = {"ZPG": ("o", "#245B78"), "APG": ("^", "#C17837"), "FPG": ("s", "#159F94")}
+    style = {"font.family": "Times New Roman", "font.size": 11,
+             "axes.labelsize": 14, "axes.linewidth": .65,
+             "text.color": "#203F50", "axes.labelcolor": "#203F50",
+             "xtick.color": "#203F50", "ytick.color": "#203F50",
+             "mathtext.fontset": "custom", "mathtext.rm": "Times New Roman",
+             "mathtext.it": "Times New Roman:italic", "mathtext.bf": "Times New Roman:bold",
+             "mathtext.fallback": "stix", "pdf.fonttype": 42, "ps.fonttype": 42,
+             "svg.hashsalt": "ai-buckingham-pressure-baseline"}
+    with plt.rc_context(style):
+        fig, ax = plt.subplots(figsize=(8, 4.8), layout="constrained")
+        for label in CLASS_LABELS.values():
+            group = points[points.pressure_gradient_class == label]
+            marker, color = markers[label]
+            ax.scatter(group.Re_delta, group.U_tau_over_U_inf, s=38, marker=marker,
+                       facecolors="none", edgecolors=color, linewidths=1.1,
+                       label=f"{label} (n={len(group)})", zorder=3)
+        ax.set(xscale="log", xlabel=r"$Re_{\delta}=U_{\infty}\delta/\nu$",
+               ylabel=r"$u_{\tau}/U_{\infty}$")
+        ax.tick_params(which="both", direction="in", width=.65)
+        ax.grid(which="major", color="#dce6ec", linewidth=.6, alpha=.8)
+        ax.set_axisbelow(True)
+        ax.margins(x=.05, y=.09)
+        ax.spines[["top", "right"]].set_visible(False)
+        for spine in ("left", "bottom"):
+            ax.spines[spine].set_color("#8195A0")
+        ax.legend(loc="upper right", frameon=False, fontsize=11)
+        for extension in ("png", "pdf", "svg"):
+            fig.savefig(output / f"pressure_gradient_baseline.{extension}", dpi=200,
+                        metadata={"CreationDate": None} if extension == "pdf" else None)
+        plt.close(fig)
+
+
 def export(source: Path, output: Path) -> dict:
     import numpy as np
     import pandas as pd
     import matplotlib
     matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
 
     source, output = source.resolve(), output.resolve()
     if (output / "manifest.json").exists():
@@ -50,29 +90,7 @@ def export(source: Path, output: Path) -> dict:
     })
     output.mkdir(parents=True, exist_ok=True)
     points.to_csv(output / "baseline_points.csv", index=False)
-    style = {"ZPG": ("o", "#245B78"), "APG": ("^", "#C17837"), "FPG": ("s", "#209B88")}
-    with plt.rc_context({"font.family": "DejaVu Serif", "font.size": 11,
-                         "axes.labelsize": 14, "axes.linewidth": .9,
-                         "pdf.fonttype": 42, "ps.fonttype": 42,
-                         "svg.hashsalt": "ai-buckingham-pressure-baseline"}):
-        fig, ax = plt.subplots(figsize=(6.4, 4.3), layout="constrained")
-        for label in CLASS_LABELS.values():
-            group = points[points.pressure_gradient_class == label]
-            marker, color = style[label]
-            ax.scatter(group.Re_delta, group.U_tau_over_U_inf, s=36, marker=marker,
-                       facecolors="none", edgecolors=color, linewidths=1.15,
-                       label=f"{label} (n={len(group)})", zorder=3)
-        ax.set(xscale="log", xlabel=r"$Re_{\delta}=U_{\infty}\delta/\nu$",
-               ylabel=r"$u_{\tau}/U_{\infty}$")
-        ax.tick_params(which="both", direction="in", top=True, right=True)
-        ax.grid(which="major", color="#d9e1e9", linewidth=.7, alpha=.8)
-        ax.set_axisbelow(True)
-        ax.margins(x=.05, y=.09)
-        ax.legend(loc="upper right", frameon=True, edgecolor="#d9e1e9", fontsize=10)
-        for extension in ["png", "pdf", "svg"]:
-            fig.savefig(output / f"pressure_gradient_baseline.{extension}", dpi=300,
-                        metadata={"CreationDate": None} if extension == "pdf" else None)
-        plt.close(fig)
+    plot_baseline(points, output)
     def path_text(path):
         try:
             return path.relative_to(ROOT).as_posix()
@@ -104,7 +122,7 @@ def export(source: Path, output: Path) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=ROOT / "data/datasets/pressure_gradient.csv")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "results/pressure_gradient_baseline")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "generated/pressure_gradient_baseline")
     args = parser.parse_args()
     manifest = export(args.input, args.output_dir)
     print(json.dumps({"output": str(args.output_dir.resolve()), "rows": manifest["rows"],

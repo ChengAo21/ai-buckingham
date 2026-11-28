@@ -49,10 +49,10 @@ Keep deployment credentials in the platform's secret settings; do not commit `.s
 
 ## Numerical downloads
 
-MI landscape files under `results/mi_landscapes/<case_id>/` include grids, optimizer histories, settings and figures. The 3D view displays the landscape and its corresponding trajectory.
+MI landscape files under `results/cases/<case_id>/mi_landscape/` include grids, optimizer histories and settings. The 3D view displays the landscape and its corresponding trajectory.
 
-Candidate partitions are stored under a run's `evidence/regime_candidates/<record_id>/` or the `results/regime_candidates/<case_id>/<run_id>/` supplement. Manifests identify the array sources and sample mappings.
+Candidate partitions are stored under a run's `evidence/regime_candidates/<record_id>/`. Manifests identify the array sources and sample mappings.
 
-The sand-grain roughness prediction table compares the seven surface statistics and two rationalized groups using the same 83/21 train/test split. Source and split filters select the corresponding samples.
+The sand-grain roughness prediction table compares the seven surface statistics and two rationalized groups using the same 83/21 train/test split. Source and split filters select the corresponding samples. Its files are in the selected run's `comparisons/roughness_prediction/`; the pressure-gradient comparison is in `comparisons/reynolds_baseline/`.
 
 In the Cess comparison, select the number of IT–π regions, M, to compare its partition with AI Buckingham's K = 3 result. The velocity comparison includes interactive profiles and RMS-error bars as well as the paper's figure.

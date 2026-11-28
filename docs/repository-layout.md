@@ -21,6 +21,8 @@ New analyses, caches and reproduction outputs use `generated/`, which is exclude
 
 Within a run, `result.html` presents the analysis cards and result figures. `plots/` is the figure directory shared by the state, reports and viewer. PNG, PDF and SVG files provide raster and vector versions of the figures.
 
+Comparison results are under the run's `comparisons/`; candidate partitions are under `evidence/regime_candidates/`. The five MI landscapes are stored separately under `results/cases/<case_id>/mi_landscape/`.
+
 The velocity-comparison package uses its own input CSV and column order. Follow that package's [input and reproduction instructions](../reproduction/velocity_comparison/README.md).
 
 See [Architecture and execution](refactoring.md) for module responsibilities and entry points.

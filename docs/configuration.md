@@ -76,7 +76,7 @@ execution. Regime labels are identifiers, not a fixed physical ordering.
 ## Skin friction under pressure gradients: Reynolds-number comparison
 
 The pressure-gradient baseline in
-[`results/pressure_gradient_baseline/`](../results/pressure_gradient_baseline/)
+[`comparisons/reynolds_baseline/`](../results/cases/pressure_gradient/20261124T120120Z_1faeb540/comparisons/reynolds_baseline/)
 calculates `Re_delta = U_inf * delta / nu` directly from the supplied 144 rows.
 It compares `U_tau/U_inf` against this coordinate using the existing `zeroPG`,
 `advPG`, and `favPG` labels, displayed as ZPG, APG and FPG. Its counts are 84, 36

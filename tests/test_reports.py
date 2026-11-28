@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ai_buckingham.reports import _CardParser, export_report, render_report, report_figures, report_sections
+from ai_buckingham.reports import _CardParser, _sections_from_bundles, export_report, render_report, report_figures, report_sections
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,19 +100,16 @@ def test_inline_only_run_still_shows_its_captured_plot(tmp_path):
     assert base64.b64encode(capture.read_bytes()).decode() in render_report(run)
 
 
-def test_derived_report_is_repeatable_for_partial_runs_and_protects_raw_report(tmp_path):
+def test_report_export_is_repeatable_for_partial_runs(tmp_path):
     run = _run(tmp_path, [])
-    original = run / "report.html"
-    original.write_text("original record", encoding="utf-8")
     destination = run / "result.html"
     export_report(run, destination)
     first = destination.read_bytes()
     export_report(run, destination)
     assert destination.read_bytes() == first
     assert "unavailable" in destination.read_text(encoding="utf-8")
-    with pytest.raises(ValueError):
-        export_report(run, original)
-    assert original.read_text(encoding="utf-8") == "original record"
+    assert not (run / "report.html").exists()
+    assert not (run / "report.md").exists()
     assert not list(run.glob("*.tmp"))
 
 
@@ -134,6 +131,15 @@ def test_published_reader_report_preserves_final_card_values_for_all_cases(case)
     run_dir = ROOT / selected["directory"]
     sections = report_sections(run_dir)
     assert [section["id"] for section in sections] == ["results", "formulation", "dimensions", "planning", "regimes", "learning"]
+    bundles = json.loads((run_dir / "evidence/display_bundles.json").read_text(encoding="utf-8"))
+    assert bundles == [{"text/html": section["html"]} for section in sections]
+    assert _sections_from_bundles(bundles) == sections
+    saved_html = (run_dir / "result.html").read_text(encoding="utf-8")
+    assert saved_html == render_report(run_dir)
+    notebook = json.loads((ROOT / "notebooks/cases" / (case["id"] + ".ipynb")).read_text(encoding="utf-8"))
+    notebook_html = [''.join(output.get("data", {}).get("text/html", []))
+                     for cell in notebook["cells"] for output in cell.get("outputs", [])]
+    assert saved_html in notebook_html
     content = "".join(section["html"] for section in sections)
     assert "Run provenance and recorded costs" not in content
     assert "<details" not in content

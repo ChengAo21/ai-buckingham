@@ -56,7 +56,7 @@ Dataset sources, preparation and analysis-eligible sample counts are documented 
 
 MI and ε bars include the saved uncertainty estimates. **Comparisons** provides LLM ablation and API usage in dimensional checking, interactive Cess partitions and velocity transformations alongside the paper's comparison figures. Under **Run analysis**, choose **View saved results** to open an included result, or **Run new analysis** to select the case, numerical settings and model services.
 
-See the [application guide](docs/app.md) for available views and model configuration.
+See the [application guide](docs/app.md) for available views and model configuration, and the [repository layout](docs/repository-layout.md) for file locations.
 
 ## Run locally
 

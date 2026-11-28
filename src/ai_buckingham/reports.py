@@ -219,6 +219,11 @@ def report_sections(run_dir: Path | str) -> list[dict]:
     """
     source = Path(run_dir) / "evidence" / "display_bundles.json"
     bundles = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else []
+    return _sections_from_bundles(bundles)
+
+
+def _sections_from_bundles(bundles: list[dict]) -> list[dict]:
+    """Select final scientific cards and normalize their reader presentation."""
     cards = {}
     for bundle in bundles:
         parsed = _CardParser(bundle.get("text/html", ""))
@@ -253,6 +258,19 @@ def report_sections(run_dir: Path | str) -> list[dict]:
             sections.append({"id": stage, "title": title,
                              "html": '<div class="daa-shell">' + content + "</div>"})
     return sections
+
+
+def _standalone_html(bundles: list[dict]) -> list[str]:
+    """Keep custom rich HTML outside the system's cards and route decorations."""
+    content = []
+    for bundle in bundles:
+        parsed = _CardParser(bundle.get("text/html", ""))
+        if parsed.root.find_all("daa-card") or parsed.root.find_all("daa-shell"):
+            continue
+        body = "".join(_readable(child) for child in parsed.root.children)
+        if body.strip():
+            content.append(body)
+    return content
 
 
 @lru_cache(maxsize=1)
@@ -305,7 +323,9 @@ def render_report(run_dir: Path | str) -> str:
     sections = report_sections(run_dir)
     content = [section["html"] for section in sections if section["id"] == "results"]
     if not sections:
-        content.append("<p>Scientific stage cards are unavailable for this run.</p>")
+        source = run_dir / "evidence" / "display_bundles.json"
+        bundles = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else []
+        content.extend(_standalone_html(bundles) or ["<p>Scientific stage cards are unavailable for this run.</p>"])
     for figure in report_figures(run_dir):
         encoded = base64.b64encode(figure.read_bytes()).decode("ascii")
         content.append('<figure class="daa-report-figure"><img src="data:image/png;base64,'
@@ -323,11 +343,9 @@ def render_report(run_dir: Path | str) -> str:
 
 
 def export_report(run_dir: Path | str, output_path: Path | str) -> Path:
-    """Write the derived reader report atomically, preserving the raw report."""
+    """Write the selected run's standalone report atomically."""
     run_dir = Path(run_dir).resolve()
     output_path = Path(output_path)
-    if output_path.resolve() == run_dir / "report.html":
-        raise ValueError("The original run report cannot be replaced by a reader report")
     page = render_report(run_dir)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None

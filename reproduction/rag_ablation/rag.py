@@ -25,7 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 DATA_DIRECTORY = PACKAGE_DIR / "reference"
-CACHE_DIR = PACKAGE_DIR / "results" / "cache"
+_CACHE_ROOT = next((parent for parent in PACKAGE_DIR.parents
+                    if (parent / "pyproject.toml").is_file()), PACKAGE_DIR)
+CACHE_DIR = Path(os.getenv("DIMAGENT_CACHE_DIR", str(_CACHE_ROOT / "generated" / "cache" / "rag_ablation"))).resolve()
 PHYSICAL_KNOWLEDGE_BASE_FILEPATH = str(DATA_DIRECTORY / "Data_csv" / "dimensional_physical_quantities.md")
 KNOWLEDGE_INDEX_FILEPATH = str(
     Path(os.getenv("DIMAGENT_KNOWLEDGE_INDEX_FILEPATH", str(DATA_DIRECTORY / "physical_quantity_index.npz"))).resolve()

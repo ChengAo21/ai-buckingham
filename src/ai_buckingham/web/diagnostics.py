@@ -33,9 +33,7 @@ def gradient_available(detection, case_id, *, allow_publication_fallback=True):
 def candidate_sources(run, case_id):
     if not run:
         return []
-    direct = sorted((run["path"] / "evidence" / "regime_candidates").glob("*/manifest.json"))
-    supplementary = ROOT / "results" / "regime_candidates" / case_id / run["path"].name / "manifest.json"
-    return direct + ([supplementary] if is_publication_run(case_id, run) and supplementary.is_file() else [])
+    return sorted((run["path"] / "evidence" / "regime_candidates").glob("*/manifest.json"))
 
 
 def gradient_view(detection: dict, case_id: str, *, allow_publication_fallback=True):
@@ -242,7 +240,7 @@ def landscape_figure(case_id, frame, history, result, trajectory=None):
 
 
 def landscape_view(case_id):
-    folder = ROOT / "results" / "mi_landscapes" / case_id
+    folder = ROOT / "results" / "cases" / case_id / "mi_landscape"
     surface_path = folder / "response_surface.csv"
     if not surface_path.is_file():
         return

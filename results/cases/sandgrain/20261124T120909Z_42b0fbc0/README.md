@@ -17,4 +17,5 @@ Open `result.html` in the new `generated/cases/sandgrain/<run_id>/` directory. T
 | Input data and numerical settings | `resolved_config.json` |
 | Complete state | `state.json` |
 | Stage records and optimizer history | `evidence/` |
-| Original system output | `report.html` |
+| HTML cards and figures | [result.html](result.html) |
+| Comparison results | [comparisons/roughness_prediction/](comparisons/roughness_prediction/) |

@@ -27,7 +27,7 @@ def main():
                             "manifest": (folder / "manifest.json").relative_to(ROOT).as_posix(),
                             "optimizer_generations": generations,
                             "figures": [p.relative_to(ROOT).as_posix() for p in run_figures(folder)],
-                            "report": (folder / "report.html").relative_to(ROOT).as_posix()})
+                            "report": (folder / "result.html").relative_to(ROOT).as_posix()})
         successful = [item for item in records if item["status"] == "completed"]
         if successful:
             state = json.loads((ROOT / successful[-1]["directory"] / "state.json").read_text(encoding="utf-8"))
@@ -58,7 +58,9 @@ def main():
     }
     index = {"schema_version": "1.0", "cases": cases, "study_figure_groups": study,
              "historical_comparisons": {name: f"reproduction/{name}/README.md" for name in ["rag_ablation", "regime_comparison", "velocity_comparison"]},
-             "fresh_landscapes": "results/mi_landscapes" if (ROOT / "results" / "mi_landscapes").exists() else None,
+             "mi_landscapes": {case["case_id"]: f"results/cases/{case['case_id']}/mi_landscape"
+                               for case in cases
+                               if (ROOT / "results" / "cases" / case["case_id"] / "mi_landscape").is_dir()},
              "interpretation": "The included snapshot contains reviewed completed case executions. Historical comparison evidence is identified separately; reader-created runs belong under generated/."}
     write_json(ROOT / "results" / "index.json", index)
     if summaries:
@@ -66,12 +68,17 @@ def main():
             writer = csv.DictWriter(handle, fieldnames=list(summaries[0]))
             writer.writeheader()
             writer.writerows(summaries)
-    rows = ["# Case results", "", "| Case | Results | Reproduce |", "|---|---|---|"]
-    for case in cases:
+    paper_cases = json.loads((ROOT / "docs" / "paper_cases.json").read_text(encoding="utf-8"))["cases"]
+    by_id = {case["case_id"]: case for case in cases}
+    rows = ["# Case results", "",
+            "The table follows the ten cases in the accompanying paper. **View results** opens the system's HTML cards and figures; **Reproduce** gives the case inputs, configuration and commands. Each run directory contains `result.html`, state, settings, numerical tables, `plots/` and workflow records. `index.json` selects the paper's run for each case.",
+            "", "| Case | Results | Reproduce |", "|---|---|---|"]
+    for paper_case in paper_cases:
+        case = by_id[paper_case["id"]]
         page = f"https://chengao21.github.io/ai-buckingham/cards/{case['case_id']}.html"
-        rows.append(f"| {case['title']} | [View results]({page}) | [Reproduce]({page}#reproduce) |")
-    rows += ["", "Each selected run directory contains its plots, tables, configuration and complete state. The case notebooks generate HTML cards from the selected results or run a new analysis under `generated/cases/`.", ""]
-    (ROOT / "results" / "README.md").write_text("\n".join(rows), encoding="utf-8")
+        rows.append(f"| {paper_case['title']} | [View results]({page}) | [Reproduce]({page}#reproduce) |")
+    rows += ["", "The case notebooks rebuild reports from the saved results offline. New analyses use their own directories under `generated/cases/`, with an HTML report for each run. See the [result-file guide](../docs/evidence.md) for file contents and validation settings.", ""]
+    (ROOT / "results" / "README.md").write_text("\n".join(rows), encoding="utf-8", newline="\n")
     print(json.dumps({"cases": len(cases), "completed_cases": sum(bool(c["selected_run"]) for c in cases), "attempts": sum(len(c["runs"]) for c in cases)}))
 
 

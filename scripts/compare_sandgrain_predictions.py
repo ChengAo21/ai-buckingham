@@ -13,16 +13,85 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 
+def plot_prediction_comparison(predictions, output_dir: Path) -> None:
+    """Draw the saved prediction comparison without fitting either model."""
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    style = {"font.family": "Times New Roman", "font.size": 10,
+             "axes.labelsize": 13, "axes.titlesize": 14, "axes.linewidth": .65,
+             "text.color": "#203F50", "axes.labelcolor": "#203F50",
+             "xtick.color": "#203F50", "ytick.color": "#203F50",
+             "xtick.labelsize": 9.5, "ytick.labelsize": 9.5,
+             "mathtext.fontset": "custom", "mathtext.rm": "Times New Roman",
+             "mathtext.it": "Times New Roman:italic", "mathtext.bf": "Times New Roman:bold",
+             "mathtext.fallback": "stix", "pdf.fonttype": 42, "ps.fonttype": 42,
+             "svg.hashsalt": "ai-buckingham-sandgrain-prediction"}
+    train_color, test_color, line_color = "#9AAEBB", "#159F94", "#203F50"
+    with plt.rc_context(style):
+        fig, axes = plt.subplots(1, 2, figsize=(10, 4.75))
+        fig.subplots_adjust(left=.075, right=.975, bottom=.28, top=.88, wspace=.37)
+        reference = predictions["reference"].to_numpy(dtype=float)
+        x_max = max(25.5, float(reference.max()) * 1.04)
+        y_max = max(30.0, float(predictions[["reference", "original_seven", "learned_groups"]].max().max()) * 1.08)
+        for ax, column, title in zip(axes, ("original_seven", "learned_groups"),
+                                     ("Seven raw descriptors", "Two learned groups")):
+            for part, color, filled in (("train", train_color, False), ("test", test_color, True)):
+                rows = predictions["split"].eq(part).to_numpy()
+                observed = reference[rows]
+                estimated = predictions.loc[rows, column].to_numpy(dtype=float)
+                ax.scatter(observed, estimated, s=42 if filled else 32, marker="o",
+                           facecolors=color if filled else "white", edgecolors=color,
+                           linewidths=.9, alpha=.98 if filled else .85, zorder=3)
+                mare = float(np.mean(np.abs((estimated - observed) / observed)) * 100)
+                r2 = float(1 - np.sum((estimated - observed)**2) / np.sum((observed - observed.mean())**2))
+                ax.text(.04, .945 if part == "train" else .855,
+                        f"{part.title()} MARE {mare:.2f}%    " + rf"$R^2 = {r2:.3f}$",
+                        transform=ax.transAxes, va="top", color="#245B78" if part == "train" else test_color,
+                        fontsize=10.5)
+            xx = np.linspace(0, x_max, 100)
+            ax.plot(xx, xx, color=line_color, linewidth=1)
+            ax.plot(xx, 1.35 * xx, ":", color="#8DA5B4", linewidth=1)
+            ax.plot(xx, .65 * xx, ":", color="#8DA5B4", linewidth=1)
+            ax.set(xlim=(0, x_max), ylim=(0, y_max), xlabel=r"Reference $k_s/R_a$",
+                   ylabel=r"Predicted $k_s/R_a$", title=title)
+            ax.grid(color="#dce6ec", linewidth=.55, alpha=.8)
+            ax.set_axisbelow(True)
+            ax.spines[["top", "right"]].set_visible(False)
+            for spine in ("left", "bottom"):
+                ax.spines[spine].set_color("#8195A0")
+            ax.tick_params(width=.6, length=3)
+        train_count = int(predictions["split"].eq("train").sum())
+        test_count = int(predictions["split"].eq("test").sum())
+        handles = [Line2D([], [], marker="o", linestyle="none", markerfacecolor="white",
+                          markeredgecolor=train_color, markersize=6,
+                          label=f"Training surfaces (n={train_count})"),
+                   Line2D([], [], marker="o", linestyle="none", color=test_color, markersize=6,
+                          label=f"Test surfaces (n={test_count})"),
+                   Line2D([], [], linestyle=":", color="#8DA5B4", linewidth=1,
+                          label="±35% relative-error bounds")]
+        fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, .035),
+                   ncol=3, frameon=False, fontsize=10, columnspacing=2.8, handletextpad=.7)
+        for extension in ("png", "pdf", "svg"):
+            fig.savefig(output_dir / f"sandgrain_prediction.{extension}", dpi=160,
+                        metadata={"CreationDate": None} if extension == "pdf" else None)
+        plt.close(fig)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", type=Path)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "results" / "sandgrain_prediction")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "generated" / "sandgrain_prediction")
     args = parser.parse_args()
     import numpy as np
     import pandas as pd
     import matplotlib
     matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
     from ai_buckingham.artifacts import read_json, sha256_file, write_json
     from ai_buckingham.optimization import global_coef_to_pi_mat
     from ai_buckingham.plotting import _load_visualization_frame
@@ -77,30 +146,7 @@ def main():
     predictions = pd.DataFrame({"csv_row": np.arange(len(raw)), "source": raw["case"], "split": split,
                                 "reference": target, **models})
     predictions.to_csv(args.output_dir / "predictions.csv", index=False)
-    with plt.rc_context({"font.family": "DejaVu Sans", "font.size": 10}):
-        fig, axes = plt.subplots(1, 2, figsize=(11, 5), constrained_layout=True)
-        max_value = max(float(target.max()), *(float(v.max()) for v in models.values())) * 1.04
-        markers = ["o", "s", "^", "D", "v", "P", "X", "<", ">"]
-        for ax, (label, values), title in zip(axes, models.items(), ["Seven original surface statistics", f"{learned.shape[1]} learned dimensionless groups"]):
-            for i, source_label in enumerate(pd.unique(raw["case"])):
-                mask = raw["case"].to_numpy() == source_label
-                for part, filled in [("train", False), ("test", True)]:
-                    rows = mask & (split == part)
-                    ax.scatter(target[rows], values[rows], marker=markers[i % len(markers)], s=42,
-                               facecolors="#087d93" if filled else "none", edgecolors="#087d93" if filled else "#a0adb6",
-                               linewidths=.9, alpha=.85, label=f"{source_label} · {part}")
-            xx = np.linspace(0, max_value, 100)
-            ax.plot(xx, xx, color="#1f3442", linewidth=1)
-            ax.plot(xx, 1.35*xx, ":", color="#8a9aa4")
-            ax.plot(xx, .65*xx, ":", color="#8a9aa4")
-            ax.set(xlim=(0,max_value), ylim=(0,max_value), xlabel="Reference ks/Ra", ylabel="Predicted ks/Ra",
-                   title=f"{title}\nHeld-out R² = {reports[label]['test_r2_mean']:.3f}")
-            ax.grid(alpha=.16)
-        handles, labels = axes[1].get_legend_handles_labels()
-        fig.legend(handles, labels, loc="outside lower center", ncol=min(5, len(labels)), frameon=False, fontsize=8)
-        for extension in ("png", "pdf", "svg"):
-            fig.savefig(args.output_dir / f"sandgrain_prediction.{extension}", dpi=250, bbox_inches="tight")
-        plt.close(fig)
+    plot_prediction_comparison(predictions, args.output_dir)
     write_json(args.output_dir / "manifest.json", {"mode": "offline_validation_refit", "source_run": selected.relative_to(ROOT).as_posix(),
         "dataset_sha256": sha256_file(source), "original_features": columns, "learned_group_count": learned.shape[1],
         "train_count": int(np.count_nonzero(split == "train")), "test_count": int(np.count_nonzero(split == "test")),

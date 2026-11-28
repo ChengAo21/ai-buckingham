@@ -1,6 +1,6 @@
 # Case results
 
-The table follows the ten cases in the accompanying paper. **View results** opens the system's HTML cards and figures; **Reproduce** gives the case inputs, configuration and commands. Each run directory contains `result.html`, the original `report.html`, state, settings, numerical tables, `plots/` and workflow records. `index.json` selects the paper's run for each case.
+The table follows the ten cases in the accompanying paper. **View results** opens the system's HTML cards and figures; **Reproduce** gives the case inputs, configuration and commands. Each run directory contains `result.html`, state, settings, numerical tables, `plots/` and workflow records. `index.json` selects the paper's run for each case.
 
 | Case | Results | Reproduce |
 |---|---|---|
