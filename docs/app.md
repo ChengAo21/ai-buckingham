@@ -14,14 +14,14 @@ streamlit run streamlit_app.py
 | View | Contents |
 |---|---|
 | Overview | The ten physical systems in two columns, with the paper's similarity settings and workflow figures available to expand |
-| Case results | System HTML cards, selected relations, data collapse, dimensional checking, Buckingham–Π bases, physical-regime identification, MI landscapes and stage comparisons for one selected run |
+| Case results | System HTML cards, selected relations, data collapse, dimensional checking, Buckingham–Π bases, physical-regime identification, MI landscapes and stage comparisons for one selected case |
 | Retrieval evidence | Dimensional-checking results, queries and retrieved records for the 600-trial benchmark |
 | Comparisons | LLM ablation and API usage in dimensional checking, interactive Cess partitions and velocity transformations with the paper's comparison figures |
 | Run analysis | Open saved results or configure and run a new analysis |
 
 The case pages read `configs/cases/*.json`, `data/datasets/` and `results/cases/<case_id>/<run_id>/`. New analyses are written under `generated/cases/<case_id>/<run_id>/`.
 
-**Case results** displays the selected run's final relations and figures first. Open a stage to read its completed cards and use the related numerical controls. Physical-regime identification includes the gradient field and candidate partitions. Dimensionless learning shows the paper's MI landscapes in 3D and labeled MI and ε bars with ±1 SD uncertainty for each stage. Interactive data collapse uses the paper's default axis scales for each case and region.
+**Case results** displays the selected run's final relations and figures first. Open a stage to read its completed cards and use the related numerical controls. Physical-regime identification includes the gradient field and candidate partitions. Dimensionless learning shows MI optimization landscapes in 3D and labeled MI and ε bars with ±1 SD uncertainty for each stage. Interactive data collapse uses the paper's default axis scales for each case and region.
 
 The dimensional-basis stage also contains the selected run's retrieval queries, ranked records and dimensional-checking decisions.
 

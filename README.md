@@ -83,8 +83,9 @@ ai-buckingham mhd
 ```
 
 ```python
-from ai_buckingham import run_case
+from ai_buckingham import initialize_models, run_case
 
+initialize_models()
 state = run_case("mhd")
 ```
 
