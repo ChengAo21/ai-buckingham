@@ -47,6 +47,22 @@ def file_hash(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def dataset_path(archived_name):
+    filenames = {
+        "dataset_blasius.csv": "blasius.csv",
+        "dataset_cess_channel.csv": "cess_channel.csv",
+        "dataset_goldenfeld.csv": "goldenfeld.csv",
+        "dataset_keyhole.csv": "laser_keyhole.csv",
+        "dataset_mhd.csv": "mhd.csv",
+        "dataset_pipe.csv": "rough_pipe.csv",
+        "dataset_presGrad.csv": "pressure_gradient.csv",
+        "dataset_rayben.csv": "rayleigh_benard.csv",
+        "dataset_sandgrain.csv": "sandgrain.csv",
+        "dataset_veloTrans.csv": "velocity_scaling.csv",
+    }
+    return ROOT.parents[1] / "data" / "datasets" / filenames[archived_name]
+
+
 def archive_hash_check(recorded, content):
     if not recorded:
         return None
@@ -81,7 +97,7 @@ def load_schedule(gold):
         prompts[(case, variant)].add(row["prompt"])
         dataset = row["dataset"]
         if dataset not in dataset_check:
-            path = ROOT / "reference" / "Data_csv" / dataset
+            path = dataset_path(dataset)
             with path.open(encoding="utf-8-sig", newline="") as handle:
                 columns = next(csv.reader(handle))
             dataset_check[dataset] = (file_hash(path), set(columns))

@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 
+from summarize import dataset_path
+
 
 HERE = Path(__file__).resolve().parent
 
@@ -44,7 +46,14 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     compared = []
     with TemporaryDirectory(prefix="buckingham-rag-") as temporary:
-        work = Path(temporary)
+        work = Path(temporary) / "reproduction" / "rag_ablation"
+        work.mkdir(parents=True)
+        datasets = Path(temporary) / "data" / "datasets"
+        datasets.mkdir(parents=True)
+        schedule = json.loads((HERE / "reference" / "schedule.json").read_text(encoding="utf-8-sig"))
+        for archived_name in sorted({row["dataset"] for row in schedule}):
+            source = dataset_path(archived_name)
+            copyfile(source, datasets / source.name)
         for folder in ("reference", "trials", "results"):
             copytree(HERE / folder, work / folder, ignore=ignore_patterns("__pycache__", "*.pyc"))
         for script in ("rag.py", "raw_evidence.py", "validate_rag.py", "summarize.py"):

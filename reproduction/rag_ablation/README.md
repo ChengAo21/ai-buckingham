@@ -17,7 +17,8 @@ The wrapper verifies the packaged hashes, regenerates the CSV and JSON tables, a
 |---|---|
 | trials/ | 600 trials, including initial responses, dimensional reviews, revisions, basis outcomes, output-column checks, and API usage. |
 | reference/schedule.json | The 200 case, prompt-variant, and repetition identifiers used for each LLM, with full prompts and dataset hashes. |
-| reference/Data_csv/ | Ten datasets and the physical-quantity knowledge base. |
+| ../../data/datasets/ | Ten datasets used by the benchmark. |
+| reference/dimensional_physical_quantities.md | The physical-quantity knowledge base. |
 | reference/physical_quantity_index.npz | The 247 knowledge-base document embeddings, with 2,048 coordinates each. |
 | reference/expected_dimensions.json | The reference input dimensions and requested output columns. |
 | rag.py | Physical-quantity retrieval, evidence formatting and dimensional checking. |

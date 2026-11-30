@@ -51,7 +51,7 @@ def test_published_integrity_entry_point_works_outside_repository_without_changi
     assert completed.returncode == 0, completed.stdout + completed.stderr
     report = read_json(output)
     assert report["status"] == "passed"
-    assert report["counts_by_archive"]["rag_ablation"] == 4637
+    assert report["counts_by_archive"]["rag_ablation"] == 4627
     assert report["counts_by_archive"]["case_inputs"] == 12
     assert report["counts_by_archive"]["regime_comparison"] > 0
     assert report["counts_by_archive"]["velocity_comparison"] > 0

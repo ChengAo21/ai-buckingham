@@ -12,6 +12,7 @@ import numpy as np
 
 import rag
 from raw_evidence import load_trial_evidence
+from summarize import dataset_path
 
 
 class ArchivedScoreRetriever(rag.DimensionalKnowledgeRetriever):
@@ -56,7 +57,7 @@ def load_schedule(data_directory):
     for row in read_json(data_directory / "schedule.json"):
         dataset_name = row["dataset"]
         if dataset_name not in by_dataset:
-            dataset = data_directory / "Data_csv" / dataset_name
+            dataset = dataset_path(dataset_name)
             with dataset.open(encoding="utf-8-sig", newline="") as stream:
                 columns = next(csv.reader(stream))
             if not columns or len(columns) != len(set(columns)):
