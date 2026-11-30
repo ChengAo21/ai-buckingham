@@ -11,7 +11,7 @@ python -B reproduce.py
 
 Use `--no-plots` to recompute the tables, or `--output-dir PATH` to choose a separate output directory. The command writes to `generated/`, compares four recomputed CSV tables with the included results and writes `generated/verification.json`.
 
-The notebook `reproduce_tl.ipynb` contains the transformation and error calculations. Its final cell writes to `results/`; use the CLI for a separate reproduction run.
+The notebook `reproduce_tl.ipynb` contains the transformation and error calculations. Its final cell writes to `generated/`.
 
 ## Inputs and outputs
 

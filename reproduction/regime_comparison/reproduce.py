@@ -32,25 +32,14 @@ def main():
         copyfile(HERE / "results" / name, output / name)
 
     notebook = HERE / "reproduce_cess.ipynb"
-    def provenance_path(path):
-        if path.is_relative_to(HERE):
-            return path.relative_to(HERE).as_posix()
-        return (Path("generated") / path.relative_to(output)).as_posix()
-
     namespace = {"__file__": str(notebook), "__name__": "regime_notebook",
-                 "provenance_path": provenance_path}
+                 "OUTPUT_DIRECTORY": output}
     cells = json.loads(notebook.read_text(encoding="utf-8-sig"))["cells"]
     for index, cell in enumerate(cells):
         if cell["cell_type"] != "code":
             continue
         source = "".join(cell.get("source", []))
-        # Keep figure provenance portable when generated files go outside the package.
-        source = source.replace("str(p.relative_to(HERE)):sha(p)", "provenance_path(p):sha(p)")
         exec(compile(source, f"{notebook.name}:cell{index}", "exec"), namespace)
-        if index == 1:
-            namespace["OUT"] = output
-            namespace["DIAG_OUT"] = output / "regional_count_sweep"
-            namespace["DIAG_OUT"].mkdir(exist_ok=True)
         if index == 2 and namespace["REFIT_GLOBAL"]:
             raise RuntimeError("The offline diagnostic requires the recorded global fit")
         if index == 9 and args.no_plots:

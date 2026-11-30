@@ -11,7 +11,7 @@ python -B reproduce.py
 
 Use `--no-plots` to recompute the diagnostic tables and membership arrays, or `--output-dir PATH` to choose a separate output directory. The command uses the included global fit, performs the regional calculations and writes figures and tables under `generated/`. It compares the two CSV tables and 100 membership arrays with the included results, then writes `generated/verification.json`.
 
-The notebook `reproduce_cess.ipynb` uses the included global fit when `REFIT_GLOBAL=False`. Its cells write to `results/`; use the CLI for a separate run.
+The notebook `reproduce_cess.ipynb` uses the included global fit when `REFIT_GLOBAL=False`. Its cells write to `generated/`.
 
 ## Calculation settings
 

@@ -17,3 +17,5 @@ python reproduction/mi_landscapes/reproduce.py --case mhd
 To run a single Figure 4 case, pass `--case pressure_gradient`, `--case rayleigh_benard`, `--case laser_keyhole` or `--case blasius`. Outputs go to `generated/optimize/<case_id>/` within this package unless `--output-dir` is provided.
 
 Each run exports the grid, optimization history, basis-selection table, coefficients and figures.
+
+The notebook's four case cells can also be run from this directory; outputs are written under `generated/`.

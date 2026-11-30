@@ -33,6 +33,30 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(stream))
 
 
+def test_raw_evidence_identifies_model_calls_from_their_structure():
+    from runpy import run_path
+
+    model_calls = run_path(str(RAG / "raw_evidence.py"))["_model_calls"]
+    initial, revision, checker, binding = (
+        {"model_messages": [{"type": "human", "content": message}]}
+        for message in ("problem", "revision", "dimensions", "output")
+    )
+    records = [
+        {"calls": [initial]},
+        {"revision_calls": [revision], "checker_rounds": [{"checker_call": checker}],
+         "column_verification": {"calls": [binding]}},
+    ]
+    assert model_calls(records) == {
+        ("Analyzer", 1): initial,
+        ("Analyzer", 2): revision,
+        ("Hallu_Checker", 1): checker,
+        ("Output_Binding_Checker", 1): binding,
+    }
+    assert model_calls([{"call": binding, "bound_output": "u"}]) == {
+        ("Output_Binding_Checker", 1): binding,
+    }
+
+
 @pytest.fixture(scope="module")
 def trials():
     return read_csv(RAG / "results" / "trial_audit.csv")

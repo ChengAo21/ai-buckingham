@@ -177,7 +177,7 @@ class RunRecorder:
                          "dataset_sha256": sha256_file(dataset) if dataset.is_file() else None,
                          "source_sha256": {str(p.relative_to(root)).replace("\\", "/"): sha256_file(p) for p in source_files},
                          "python": platform.python_version(), "platform": platform.platform(),
-                         "packages": packages, "interpretation": "New execution with the supplied implementation and case settings; not the historical manuscript run.",
+                         "packages": packages,
                          "coverage": {"node_events": True, "optimization_generations": True}}
         self.event_count = 0
         self.last_state = {}

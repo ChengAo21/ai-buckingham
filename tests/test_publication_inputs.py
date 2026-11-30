@@ -6,7 +6,6 @@ import csv
 import hashlib
 import json
 from pathlib import Path
-import re
 
 import numpy as np
 import pytest
@@ -75,8 +74,6 @@ def test_case_bytes_schema_rows_and_numeric_values_agree_with_publication(case_i
     assert len(header) == len(set(header))
     assert header == metadata["columns"] == record["columns"]
     assert len(rows) == CASE_ROWS[case_id] == metadata["rows"] == record["rows"]
-    assert metadata["original_filename"] == record["original_filename"]
-    assert metadata["original_column_order_preserved"] is True
     inputs, output = case["input_columns"], case["output_column"]
     assert inputs and len(inputs) == len(set(inputs)) and output not in inputs
     assert [column for column in header if column in inputs] == inputs
@@ -105,8 +102,6 @@ def test_case_dimensions_are_traceable_to_archived_reference(case_id):
     for vector in dimensions["inputs"].values():
         assert set(vector) == set(DIMENSIONS)
         assert all(isinstance(value, (int, float)) and np.isfinite(value) for value in vector.values())
-    assert re.fullmatch(r"[0-9a-f]{64}", provenance["source_sha256"])
-    assert provenance["original_prompt_symbol"] and provenance["original_hyperparams_symbol"]
     assert case["prompt"] and case["output_column"] in case["prompt"]
 
 

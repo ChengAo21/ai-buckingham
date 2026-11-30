@@ -60,8 +60,7 @@ def main():
              "historical_comparisons": {name: f"reproduction/{name}/README.md" for name in ["rag_ablation", "regime_comparison", "velocity_comparison"]},
              "mi_landscapes": {case["case_id"]: f"results/cases/{case['case_id']}/mi_landscape"
                                for case in cases
-                               if (ROOT / "results" / "cases" / case["case_id"] / "mi_landscape").is_dir()},
-             "interpretation": "The included snapshot contains reviewed completed case executions. Historical comparison evidence is identified separately; reader-created runs belong under generated/."}
+                               if (ROOT / "results" / "cases" / case["case_id"] / "mi_landscape").is_dir()}}
     write_json(ROOT / "results" / "index.json", index)
     if summaries:
         with (ROOT / "results" / "summary.csv").open("w", encoding="utf-8", newline="") as handle:

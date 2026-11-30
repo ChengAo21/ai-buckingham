@@ -34,9 +34,8 @@ def _record_list(records):
 def _model_calls(records):
     calls = {}
     for record in records:
-        if "capture_status" in record or "origin" in record:
-            for visit, call in enumerate(record.get("calls") or [], 1):
-                calls[("Analyzer", visit)] = call
+        for visit, call in enumerate(record.get("calls") or [], 1):
+            calls[("Analyzer", visit)] = call
         if record.get("call") and "bound_output" in record:
             calls[("Output_Binding_Checker", 1)] = record["call"]
         for visit, call in enumerate(record.get("revision_calls") or [], 2):

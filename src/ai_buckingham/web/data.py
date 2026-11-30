@@ -1,4 +1,4 @@
-"""Small file adapters shared by the six Streamlit views.
+"""Small file adapters shared by the five Streamlit views.
 
 Loading a view never imports the numerical engine, initializes a model, or sends
 an API request. The evidence archive is read without rewriting historical files.
@@ -17,16 +17,16 @@ from .publication import paper_cases
 
 ROOT = Path(__file__).resolve().parents[3]
 CASES = {
-    "mhd": ("MHD power generator", "Type I", "dataset_mhd.csv"),
-    "pressure_gradient": ("Pressure-gradient skin friction", "Type I", "dataset_presGrad.csv"),
-    "rayleigh_benard": ("Rayleigh–Bénard convection", "Type I", "dataset_rayben.csv"),
-    "laser_keyhole": ("Laser keyhole depth", "Type I", "dataset_keyhole.csv"),
-    "blasius": ("Blasius boundary layer", "Type I", "dataset_blasius.csv"),
-    "sandgrain": ("Equivalent sand-grain roughness", "Type I", "dataset_sandgrain.csv"),
-    "velocity_scaling": ("Compressible velocity scaling", "Type II", "dataset_veloTrans.csv"),
-    "goldenfeld": ("Goldenfeld rough-pipe scaling", "Type II", "dataset_goldenfeld.csv"),
-    "cess_channel": ("Cess eddy-viscosity model", "Multiple regimes", "dataset_cess_channel.csv"),
-    "rough_pipe": ("Rough circular pipe", "Multiple regimes", "dataset_pipe.csv"),
+    "mhd": ("MHD power generator", "Type I", "mhd.csv"),
+    "pressure_gradient": ("Pressure-gradient skin friction", "Type I", "pressure_gradient.csv"),
+    "rayleigh_benard": ("Rayleigh–Bénard convection", "Type I", "rayleigh_benard.csv"),
+    "laser_keyhole": ("Laser keyhole depth", "Type I", "laser_keyhole.csv"),
+    "blasius": ("Blasius boundary layer", "Type I", "blasius.csv"),
+    "sandgrain": ("Equivalent sand-grain roughness", "Type I", "sandgrain.csv"),
+    "velocity_scaling": ("Compressible velocity scaling", "Type II", "velocity_scaling.csv"),
+    "goldenfeld": ("Goldenfeld rough-pipe scaling", "Type II", "goldenfeld.csv"),
+    "cess_channel": ("Cess eddy-viscosity model", "Multiple regimes", "cess_channel.csv"),
+    "rough_pipe": ("Rough circular pipe", "Multiple regimes", "rough_pipe.csv"),
 }
 ALIASES = {"presgrad": "pressure_gradient", "keyhole": "laser_keyhole", "rayleigh": "rayleigh_benard",
            "velotrans": "velocity_scaling", "cess": "cess_channel", "pipe": "rough_pipe"}

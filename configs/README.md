@@ -8,7 +8,7 @@
 - `input_columns` and `output_column`: input and response column names. Other columns are listed as auxiliary columns.
 - `expected_dimensions`: reference seven-axis SI exponents used for validation.
 - `data_metadata`: row count, literal column order, positive-response row count and SHA-256.
-- `provenance`: source identifiers.
+- `provenance`: reference dimensions file, case identifier and SHA-256.
 
 The seven SI axes are mass, length, time, electric current, thermodynamic temperature, amount of substance and luminous intensity: `M, L, T, I, Theta, N, J`.
 

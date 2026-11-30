@@ -963,7 +963,7 @@ def get_dimensional_kb_retriever() -> DimensionalKnowledgeRetriever:
 def retrieve_dimension_evidence(*, problem_description, input_variable_names, dimension_detect,
                                 dimension_ledger, top_k_per_variable=KNOWLEDGE_TOP_K_PER_VARIABLE,
                                 retriever=None):
-    """Original hybrid algorithm; only meaning-only typed query context is new."""
+    """Retrieve dimensional evidence using the typed quantity context."""
     ledger = validate_ledger(dimension_ledger)
     if list(input_variable_names) != ledger["input_variable_names"]:
         raise FrontendContractError("Retrieval variable order differs from typed ledger")
@@ -988,8 +988,7 @@ def retrieve_dimension_evidence(*, problem_description, input_variable_names, di
         observed[name] = actual_query is not None
     evidence, visible = format_evidence_records(matches, max_rows=KNOWLEDGE_MAX_EVIDENCE_ROWS)
     modes = sorted({m.get("retrieval_mode", "unknown") for rows in matches.values() for m in rows})
-    return {"status": "success", "kb_path": str(retriever.knowledge_base_path), "kb_sha256": retriever.kb_hash,
-            "embedding_cache_path": str(retriever.embedding_cache_path),
+    return {"status": "success", "kb_sha256": retriever.kb_hash,
             "embedding_cache_source": getattr(retriever, "embedding_cache_source", None), "embedding_model": retriever.embedding_model,
             "embedding_provider": "Paratera", "embedding_base_url": PARATERA_BASE_URL,
             "embedding_status": retriever.embedding_status, "retrieval_modes": modes,

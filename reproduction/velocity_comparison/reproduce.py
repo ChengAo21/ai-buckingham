@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import pandas as pd
@@ -33,15 +32,10 @@ def main():
 
     notebook = HERE / "reproduce_tl.ipynb"
     namespace = {"__file__": str(notebook), "__name__": "velocity_notebook"}
-    previous = Path.cwd()
-    try:
-        os.chdir(HERE)
-        for index, cell in enumerate(json.loads(notebook.read_text(encoding="utf-8-sig"))["cells"]):
-            source = "".join(cell.get("source", []))
-            if cell["cell_type"] == "code" and source.strip() != "main()":
-                exec(compile(source, f"{notebook.name}:cell{index}", "exec"), namespace)
-    finally:
-        os.chdir(previous)
+    for index, cell in enumerate(json.loads(notebook.read_text(encoding="utf-8-sig"))["cells"]):
+        source = "".join(cell.get("source", []))
+        if cell["cell_type"] == "code" and source.strip() != "main()":
+            exec(compile(source, f"{notebook.name}:cell{index}", "exec"), namespace)
 
     native, reference, rms, normalized = namespace["calculate"](HERE / "data")
     means = normalized.groupby(["y_plus_min", "y_plus_max", "method"], as_index=False)[
