@@ -90776,7 +90776,42 @@
       "local_workflow_count": 1
     }
   ],
-  "final_report": "- Physical interpretation: The empirical scaling ks/Ra ≈ (Ra^{0.6}·kt^{0.4}·(Sk+2)·Ku^{0.2}·ES^{0.12})/(k_rms·Po^{0.33333}) captures competition between amplitude scales (Ra, kt, k_rms), shape moments (Sk, Ku) and slope/porosity (ES, Po) that set hydrodynamic sheltering and drag; validated empirically (GPR R²=0.879, score=0.442).\n- RAG grounding: Closest records are the retrieved ks/Ra entry (same dimensionless quantity; definition only—no prior algebraic law) and k_rms/Ra (matches inverse k_rms role). No exact classical identity is established; these documents supply physical interpretation (equivalent sand‑grain height normalized by Ra; RMS-vs-mean competition).",
+  "final_interpretation": {
+    "scopes": [
+      {
+        "scope_id": "global",
+        "groups": [
+          {
+            "group_index": 1,
+            "explanation": "Group 1 combines Ra (arithmetic mean absolute height), kt (peak-to-valley height), the shifted skewness (Sk + 2), Ku (kurtosis), ES (effective streamwise slope), k_rms (root-mean-square height), and Po (surface porosity). These are amplitude measures (Ra, k_rms, kt), statistical shape descriptors (Sk, Ku), a directional roughness slope (ES), and an areal void fraction (Po).",
+            "record_ids": [
+              "dg_normalized_sandgrain",
+              "dg_rms_roughness_ratio",
+              "dg_skewness",
+              "dg_kurtosis"
+            ]
+          },
+          {
+            "group_index": 2,
+            "explanation": "Group 2 contains kt (peak-to-valley height), Ra (arithmetic mean absolute height), k_rms (root-mean-square height), the shifted skewness (Sk + 2), Ku (kurtosis), and ES (effective streamwise slope). These entries mix peak and mean amplitude measures, distribution-shape moments, and a streamwise geometric slope as input coordinates.",
+            "record_ids": [
+              "dg_normalized_sandgrain",
+              "dg_rms_roughness_ratio",
+              "dg_skewness",
+              "dg_kurtosis"
+            ]
+          }
+        ],
+        "joint_explanation": "Groups 1 and 2 are used together as input coordinates for the single response ks/Ra. The combined groups assemble amplitude measures, distribution-shape descriptors, directional slope, and porosity to characterize surface topography inputs; retrieved entries cited provide context for ks/Ra, k_rms/Ra, Sk, and Ku.",
+        "record_ids": [
+          "dg_normalized_sandgrain",
+          "dg_rms_roughness_ratio",
+          "dg_skewness",
+          "dg_kurtosis"
+        ]
+      }
+    ]
+  },
   "interpretation_knowledge_retrieval": {
     "status": "success",
     "kb_path": "knowledge\\dimensionless_relations.md",

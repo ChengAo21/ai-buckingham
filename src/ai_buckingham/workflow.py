@@ -14,6 +14,7 @@ import math
 import sympy as sp
 from . import config as _config
 from . import dimensions as _dimensions
+from . import interpretation as _interpretation
 from . import knowledge as _knowledge
 from . import models as _models
 from . import optimization as _optimization
@@ -730,7 +731,8 @@ def workflow_planner_node(state: _schemas.AdaptiveWorkflowState):
 
 def workflow_executor_node(state: _schemas.AdaptiveWorkflowState):
     _presentation.display_workflow_stage(
-        "Stage 5/7 · Numerical workflow execution",
+        "Local model selection",
+        stage_label="Stage 05B",
         status="running",
         rows=[
             ("Template", (state.get("compiled_workflow") or {}).get("template")),
@@ -749,7 +751,8 @@ def workflow_executor_node(state: _schemas.AdaptiveWorkflowState):
         dimension_contract=state.get("dimension_contract"),
     )
     _presentation.display_workflow_stage(
-        "Stage 5/7 · Numerical workflow execution",
+        "Local model selection",
+        stage_label="Stage 05B",
         status="completed" if str(result.get("status")) == "success" else "warning",
         rows=[
             ("Execution status", result.get("status")),
@@ -864,23 +867,26 @@ def workflow_report_node(state: _schemas.AdaptiveWorkflowState):
     preprocessing = result.get('dimensionless_input_preprocessing', {})
     if preprocessing:
         deterministic_report += f"\nDimensionless input preprocessing: {_format_preprocessed_input_terms(preprocessing)}"
-    hp = dict(state.get('manual_hyperparams', {}))
-    if not hp.get('enable_llm_workflow_report', True):
-        _presentation.display_final_workflow_summary(state, deterministic_report, deterministic_report)
-        return {'final_report': deterministic_report}
-    interpretation_knowledge_retrieval = _knowledge.safe_retrieve_dimensionless_interpretation_evidence(problem_description=state.get('prompt_problem', ''), deterministic_report=deterministic_report)
-    interpretation_evidence = interpretation_knowledge_retrieval.get('evidence_markdown', 'No external dimensionless-relation evidence is available.')
-    max_words = max(30, int(hp.get('workflow_report_max_words', 70)))
+    _presentation.display_final_workflow_summary(state)
+    update = {'final_report': deterministic_report, 'final_interpretation': None}
+    hp = state.get('manual_hyperparams') or {}
+    if not hp.get('enable_llm_workflow_report', True) or not any(
+        local.get('status') == 'success' for local in result.get('local_workflows', [])
+    ):
+        return update
+    retrieval = _knowledge.safe_retrieve_dimensionless_interpretation_evidence(
+        problem_description=state.get('prompt_problem', ''),
+        deterministic_report=deterministic_report,
+    )
+    update['interpretation_knowledge_retrieval'] = retrieval
     try:
-        response = _models._require_model_ready(_models.interpretation_llm, 'interpretation').invoke([SystemMessage(content='Retrieved documented dimensionless relations are grounding evidence for the physical interpretation. You must explicitly relate the discovered dimensionless relation to the most relevant retrieved knowledge-base record(s). Do not merely restate the deterministic result. If the discovered expression is algebraically equivalent to a retrieved defining expression, name that documented dimensionless quantity and briefly state its physical interpretation. If there is no exact algebraic identity, explicitly say that no exact classical identity is established, then use the closest retrieved relation(s) only as physical analogues or contextual references. Briefly explain what physical competition or mechanism the retrieved evidence suggests, while clearly distinguishing analogy from identity. Do not change any formula, locked count, regime decision, similarity decision, or validation value. Return exactly two concise bullets: (1) Physical interpretation of the discovered dominant relation and mechanism; (2) RAG grounding: the most relevant retrieved documented relation(s), whether the match is exact/equivalent or contextual only, and what physical meaning they contribute. Add the validation caveat briefly to either bullet when needed.'), HumanMessage(content=f"Maximum words: {max_words}\nProblem: {state['prompt_problem']}\n\nDeterministic result summary:\n{deterministic_report}\n\nRetrieved documented dimensionless relations for interpretation only:\n{interpretation_evidence}")])
-        report_text = str(getattr(response, 'content', str(response))).strip()
-        words = report_text.split()
+        update['final_interpretation'] = _interpretation.generate_interpretation(
+            {**state, 'interpretation_knowledge_retrieval': retrieval},
+        )
     except Exception:
-        report_text = deterministic_report
-    display_state = dict(state)
-    display_state['interpretation_knowledge_retrieval'] = interpretation_knowledge_retrieval
-    _presentation.display_final_workflow_summary(display_state, deterministic_report, report_text)
-    return {'final_report': report_text, 'interpretation_knowledge_retrieval': interpretation_knowledge_retrieval}
+        return update
+    update['final_report'] = None
+    return update
 
 
 from collections.abc import Mapping as _Mapping

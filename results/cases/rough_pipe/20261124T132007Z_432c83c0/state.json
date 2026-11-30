@@ -54829,7 +54829,38 @@
       "local_workflow_count": 2
     }
   ],
-  "final_report": "- Physical interpretation: f_D is governed by the relative roughness ε/D (regime_0, locked): in the rough-turbulent limit roughness protrudes through the viscous sublayer so pressure/form drag sets wall shear and f_D scales with ε/D (validated).\n- RAG grounding: ε/D is algebraically the documented \"relative roughness\" record; it controls the Darcy friction factor f_D = 8 τ_w/(ρ U^2) as the dimensionless wall stress. The μ/(ρDU)=1/Re relation is contextual only. Validation: formulas retained.",
+  "final_interpretation": {
+    "scopes": [
+      {
+        "scope_id": "regime_0",
+        "groups": [
+          {
+            "group_index": 1,
+            "explanation": "Group 1 is the relative roughness epsilon/D, the wall-roughness height non-dimensionalized by pipe diameter. In this regime the supplied output f_D is represented as a function of that dimensionless roughness: the friction factor depends on epsilon/D.",
+            "record_ids": [
+              "dg_relative_roughness"
+            ]
+          }
+        ],
+        "joint_explanation": null,
+        "record_ids": []
+      },
+      {
+        "scope_id": "regime_1",
+        "groups": [
+          {
+            "group_index": 1,
+            "explanation": "Group 1 is mu/(rho·D·U), the inverse Reynolds number based on diameter (mu/(rho U D)=1/Re). In this regime the supplied output f_D is represented as a function of that viscous-to-inertial ratio, linking friction factor behavior to Re.",
+            "record_ids": [
+              "dg_reynolds"
+            ]
+          }
+        ],
+        "joint_explanation": null,
+        "record_ids": []
+      }
+    ]
+  },
   "interpretation_knowledge_retrieval": {
     "status": "success",
     "kb_path": "knowledge\\dimensionless_relations.md",

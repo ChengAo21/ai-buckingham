@@ -121,6 +121,7 @@ class _RunObservationLedger:
         self.prior_wall = float(self.data.get("wall_seconds") or 0.0) if restored is not None else 0.0
         self.stopped_wall = None
         self.displayed = False
+        self.presentation = _presentation._RunPresentation()
         self.visits = {}
         for item in self.data["node_timings"]:
             self.visits[item.get("node")] = max(self.visits.get(item.get("node"), 0), item.get("visit", 0))
@@ -168,27 +169,28 @@ def get_run_provenance(state=None):
     return deepcopy(_LAST_RUN_PROVENANCE)
 
 
-def _publish(ledger, terminal=False):
+def _publish(ledger):
     global _LAST_RUN_PROVENANCE, _LAST_RUN_ID
     try:
         snapshot = ledger.snapshot()
         with _REGISTRY_LOCK:
             _LAST_RUN_ID = snapshot["run_id"]
             _LAST_RUN_PROVENANCE = deepcopy(snapshot)
-        if terminal:
-            with ledger.lock:
-                show = not ledger.displayed
-                ledger.displayed = True
-            renderer = _presentation.display_run_provenance
-            if show and callable(renderer):
-                try:
-                    renderer(deepcopy(snapshot))
-                except BaseException as error:
-                    _warning(ledger, "provenance_display", error)
         return snapshot
     except BaseException as error:
         _warning(ledger, "provenance_snapshot", error)
         return None
+
+
+def _present_terminal(ledger, state, snapshot):
+    with ledger.lock:
+        if ledger.displayed:
+            return
+        ledger.displayed = True
+    try:
+        _presentation._display_completed_report(ledger.presentation, {**state, "run_provenance": snapshot})
+    except Exception as error:
+        _warning(ledger, "report_display", error)
 
 
 def observe_workflow_node(name, function):
@@ -208,14 +210,16 @@ def observe_workflow_node(name, function):
         except BaseException:
             ledger = None
         try:
-            result = function(state, *args, **kwargs)
+            with _presentation._present_workflow_node(ledger.presentation if ledger is not None else None):
+                result = function(state, *args, **kwargs)
         except BaseException as error:
             if ledger is not None:
                 try:
                     with ledger.lock:
                         ledger.data["node_timings"].append({"node": name, "visit": visit, "duration_seconds": time.perf_counter() - started, "status": "failed", "error_type": type(error).__name__})
                     ledger.finish("failed")
-                    _publish(ledger, terminal=True)
+                    snapshot = _publish(ledger)
+                    _present_terminal(ledger, state, snapshot)
                 except BaseException as observation_error:
                     _warning(ledger, "failed_node_observation", observation_error)
             raise
@@ -236,7 +240,9 @@ def observe_workflow_node(name, function):
                         route = _graph.route_after_basis
                         if callable(route) and route(merged) == "failed": terminal_status = "basis_failed"
                     if terminal_status: ledger.finish(terminal_status)
-                    snapshot = _publish(ledger, terminal=terminal_status is not None)
+                    snapshot = _publish(ledger)
+                    if terminal_status:
+                        _present_terminal(ledger, merged, snapshot)
                     if isinstance(result, dict) and snapshot is not None:
                         return {**result, "run_provenance": snapshot}
                 except BaseException as error:

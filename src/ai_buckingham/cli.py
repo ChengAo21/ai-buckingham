@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 from pathlib import Path
 
@@ -28,7 +27,9 @@ def run_analysis(config_or_case_id, output_dir=None, *, initialize=True,
     """
     from .graph import build_agent_graph
     from .models import initialize_models
+    from .presentation import defer_final_report
     from .recording import record_run
+    from IPython.display import HTML, display
     config = load_case(config_or_case_id) if isinstance(config_or_case_id, str) else dict(config_or_case_id)
     case_id = str(config.get("case_id") or config.get("id") or "custom")
     root = repository_root()
@@ -42,12 +43,16 @@ def run_analysis(config_or_case_id, output_dir=None, *, initialize=True,
     state = {}
     captured = None
     try:
-        # Capture the implementation's actual displays, including running and
-        # completed cards. Replay them into the notebook after this call.
+        # Collect recorded cards and figures for the shared final report.
         from IPython.core.interactiveshell import InteractiveShell
         from IPython.utils.capture import capture_output
         InteractiveShell.instance()
-        with record_run(run_dir), numerical_runtime(config) as runtime, capture_output(stdout=True, stderr=True, display=True) as captured:
+        with (
+            record_run(run_dir),
+            defer_final_report(),
+            numerical_runtime(config) as runtime,
+            capture_output(stdout=True, stderr=True, display=True) as captured,
+        ):
             recorder.manifest["numerical_runtime"] = runtime
             write_json(run_dir / "manifest.json", recorder.manifest)
             if initialize:
@@ -78,8 +83,9 @@ def run_analysis(config_or_case_id, output_dir=None, *, initialize=True,
         recorder.fail(exc)
         raise
     finally:
-        if display_cards and captured is not None:
-            captured.show()
+        report = run_dir / "result.html"
+        if display_cards and report.is_file():
+            display(HTML(report.read_text(encoding="utf-8")))
     return state
 
 

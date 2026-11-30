@@ -36,6 +36,7 @@ def main(argv=None) -> int:
     from streamlit.testing.v1 import AppTest
     import numpy as np
     import pandas as pd
+    from ai_buckingham.reports import report_sections
     from ai_buckingham.web.data import read_json, reproduction, runs
     from ai_buckingham.web import run_page
 
@@ -152,11 +153,20 @@ def main(argv=None) -> int:
                     output = saved["workflow_result"]["local_workflows"][0]["final_solution"]["output_dimensionless_formula"]
                     record("Type II response relation retains the complete recorded output rescaling",
                            output in result_html())
-                saved = read_json(case_run_path(case_id) / "state.json")
-                record(f"Paper case does not display unreviewed model interpretation: {case_id}",
-                       not any(element.value == saved.get("final_report") for element in app.markdown)
-                       and not app.get("iframe"))
-                cards = html.unescape(" ".join(item.proto.body for item in app.get("html")))
+                summaries = {section["id"]: section["html"] for section in report_sections(case_run_path(case_id))
+                             if section["id"] in {"interpretation", "cost"}}
+                visible_cards = [item.proto.body for item in app.get("html")]
+                record(f"Case interpretation, retrieval and cost match the HTML report: {case_id}",
+                       len(summaries) == 2 and all(card in visible_cards for card in summaries.values()))
+                panels = {panel.label: panel for panel in app.main.expander}
+                record(f"Interpretation opens with retrieval while API usage remains collapsed: {case_id}",
+                       all(title in panels and panels[title].proto.expanded == expanded
+                           and any(item.proto.body == summaries[section_id] for item in panels[title].get("html"))
+                           for title, section_id, expanded in (("Physical interpretation", "interpretation", True),
+                                                               ("Execution time and API usage", "cost", False)))
+                       and "Retrieved dimensionless relations" in summaries["interpretation"]
+                       and all("<details" not in card for card in summaries.values()))
+                cards = html.unescape(" ".join(visible_cards))
                 removed_copy = ("Restart stability", "Termination: fixed_partition",
                                 "A candidate representation was optimized and checked",
                                 "Physical exponents are display-normalized",
@@ -199,9 +209,12 @@ def main(argv=None) -> int:
                    len(predictions) == 1 and len(predictions[0]) == 21 and set(predictions[0]["split"]) == {"test"})
             saved = read_json(case_run_path("sandgrain") / "state.json")
             inputs = saved["workflow_result"]["local_workflows"][0]["final_solution"]["input_formulas"]
-            record("Sandgrain displays both selected groups without a model-generated response law",
-                   len(inputs) == 2 and all(value in result_html() for value in inputs)
-                   and not any(element.value == saved["final_report"] for element in app.markdown))
+            interpretation_panel = next(panel for panel in app.expander
+                                        if panel.label == "Physical interpretation")
+            interpretation_html = html.unescape("".join(item.proto.body
+                                                         for item in interpretation_panel.get("html")))
+            record("Sandgrain displays and interprets both selected groups",
+                   len(inputs) == 2 and all(value in result_html() and value in interpretation_html for value in inputs))
 
             app.selectbox(key="workflow_case").set_value("rough_pipe").run()
             mi = [float(value) for value in re.findall(r"MI / information score:</strong> ([\d.]+)", result_html())]

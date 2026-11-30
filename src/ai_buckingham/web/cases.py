@@ -39,6 +39,11 @@ def render():
         for image in report_figures(run["path"]):
             st.image(str(image), width="stretch")
 
+    interpretation = sections.get("interpretation")
+    if interpretation:
+        with st.expander(interpretation["title"], expanded=True):
+            _stage(interpretation)
+
     with st.expander("Interactive data collapse", expanded=False):
         collapse_view(run, case_id)
         if published and case_id == "sandgrain":
@@ -49,7 +54,7 @@ def render():
     for stage_id in ("formulation", "dimensions", "planning"):
         section = sections.get(stage_id)
         if section or stage_id == "dimensions":
-            title = section["title"] if section else "Physical consistency and dimensional basis"
+            title = section["title"] if section else "Physical consistency and Buckingham–Π basis"
             with st.expander(title, expanded=False):
                 if stage_id == "dimensions":
                     cards, retrieval = st.tabs(["Dimensions and basis", "Retrieved records"])
@@ -88,6 +93,11 @@ def render():
     with st.expander("Dimensionless learning and validation", expanded=False):
         _stage(sections.get("learning"))
         diagnostics.mi_view(state, run, case_id)
+
+    cost = sections.get("cost")
+    if cost:
+        with st.expander(cost["title"], expanded=False):
+            _stage(cost)
 
     with st.expander("Downloads", expanded=False):
         st.download_button("Download case report · HTML", render_report(run["path"]).encode("utf-8"),

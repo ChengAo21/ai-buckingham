@@ -270,6 +270,7 @@ class AdaptiveWorkflowState(TypedDict, total=False):
     workflow_trace: Annotated[list, operator.add]
     replan_count: int
     final_report: Optional[str]
+    final_interpretation: Optional[dict]
     interpretation_knowledge_retrieval: Optional[dict]
     visualization_files: Optional[List[str]]
     workflow_status: Optional[str]

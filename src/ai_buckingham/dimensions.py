@@ -822,7 +822,8 @@ def analyze_problem_node(state: dict):
     previous = list(state.get("hallucination_check") or [])
 
     _presentation.display_frontend_stage(
-        "Stage 1/7 · Problem and variable analysis",
+        "Problem formulation",
+        stage_label="Stage 01",
         status="running",
         rows=[("Analysis round", len(previous) + 1)],
         hyperparameters=hp,
@@ -897,7 +898,8 @@ def analyze_problem_node(state: dict):
         )
     except Exception as exc:
         _presentation.display_frontend_stage(
-            "Stage 1/7 · Problem and variable analysis",
+            "Problem formulation",
+            stage_label="Stage 01",
             status="failed",
             summary=f"Analyzer or ledger validation failed: {exc}",
             hyperparameters=hp,
@@ -921,7 +923,8 @@ def physics_consistency_node(state: dict):
     """Retrieve evidence, audit the exact ledger and display the real feedback."""
     hp = dict(state.get("manual_hyperparams") or {})
     _presentation.display_frontend_stage(
-        "Stage 2/7 · Physics consistency audit",
+        "Physical consistency",
+        stage_label="Stage 02",
         status="running",
         rows=[
             ("Audit round", len(state.get("hallucination_decision") or []) + 1)

@@ -14,7 +14,7 @@ import uuid
 import pandas as pd
 import streamlit as st
 
-from ..reports import render_report, report_sections, report_styles
+from ..reports import render_report, render_report_body, report_styles
 from .components import json_panel, masthead, table
 from .data import ROOT, archive_bytes, case_catalog, read_json, runs
 
@@ -91,10 +91,7 @@ def progress():
     if trace.is_file():
         st.caption("Open Case results after completion to inspect this run and its optimization history.")
     if code is not None and manifest:
-        st.html(report_styles())
-        for section in report_sections(path):
-            if section["id"] == "results":
-                st.html(section["html"])
+        st.html(report_styles() + render_report_body(path))
         st.download_button("Download case report · HTML", render_report(path).encode("utf-8"),
                            file_name="analysis_report.html", mime="text/html", key="live_report")
         st.download_button("Download this run · ZIP",archive_bytes(path),file_name=path.name+".zip",mime="application/zip",key="live_bundle")

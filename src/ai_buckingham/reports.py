@@ -8,9 +8,11 @@ from functools import lru_cache
 import html
 from html.parser import HTMLParser
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
+from urllib.parse import urlsplit
 
 from .artifacts import run_figures
 
@@ -81,108 +83,15 @@ class _CardParser(HTMLParser):
         self.handle_data("&#" + name + ";")
 
 
-_OMITTED_DETAILS = {
-    "Ledger identity and advanced structured diagnostics",
-    "Raw Analyzer and compiled contract",
-    "Advanced structured diagnostics",
-    "Raw Checker response and program gate",
-    "Actual retrieval queries and reference records",
-    "Exact evidence supplied to Checker",
-    "Exact feedback returned to Analyzer",
-}
-
-
-_PLANNING_FIELDS = (
-    "Protocol", "Similarity", "Output optimization",
-    "Similarity decision · relative MI threshold", "Input constraints",
-    "Output constraints", "Manual overrides",
-)
-_SCREENING_FIELDS = (
-    "Decision", "Screening k", "MI · fixed output", "MI · joint output",
-    "Relative MI loss without output scaling", "Relative MI threshold",
-    "Screening cosine threshold", "Fixed basis powers during screening",
-    "Final input constraints", "Final output constraints",
-)
-_REDUNDANT_COPY = {
-    "? means an unknown coordinate; it is never replaced by zero. A value of 0 is known absence of that SI base.",
-    "? denotes an unspecified SI exponent.",
-    "Rows and columns follow the labels above; zero rows may be omitted. Counts are computed from this matrix, not inferred separately by the model.",
-    "Checker decisions are model judgments. The program gate is reported separately above; ? denotes an unknown coordinate, never zero.",
-    "A candidate representation was optimized and checked against restart and held-out evidence.",
-    "Physical exponents are display-normalized; basis-coordinate powers are the raw optimizer coefficients.",
-    "Count selection, parsimony checks, and formula refinement are summarized below.",
-    "The physical and basis-coordinate forms are scale-equivalent representations of the selected group.",
-    "Final relations are copied directly from the numerical state. Each relation is shown both in physical variables and in the optimized Buckingham-Pi basis coordinates.",
-    "These are basis generators, not yet the final governing groups selected by MI/CMA-ES.",
-}
-
-_READER_LABELS = {
-    "Program-compiled dimensional matrix": "Dimensional matrix",
-    "Physical input ledger": "Physical quantities and dimensions",
-    "CSV input": "Input variable",
-    "Named SI dimensions": "SI dimensions",
-    "Checker decision": "Dimensional-checking decision",
-    "No structured Checker reason was returned.": "No dimensional-checking explanation is available.",
-}
-
-
-def _promote_metrics(card, fields):
-    """Move retained archived detail rows into the card's existing metric grid."""
-    grid = card.find("daa-metrics")
-    if grid is None:
-        return
-    values = {}
-    for metric in grid.find_all("daa-metric"):
-        key, value = metric.find("daa-metric-key"), metric.find("daa-metric-value")
-        if key is not None and value is not None:
-            values[" ".join(key.text().split())] = value.children
-    for detail in card.find_all("daa-details"):
-        tables = [child for child in detail.children if isinstance(child, _Element) and child.tag == "table"]
-        for table in tables:
-            for row in table.children:
-                if not isinstance(row, _Element) or row.tag != "tr":
-                    continue
-                cells = [child for child in row.children if isinstance(child, _Element) and child.tag == "td"]
-                if len(cells) == 2:
-                    values[" ".join(cells[0].text().split())] = cells[1].children
-    # A failed or partial stage may only have its status and failure message.
-    if fields[0] not in values:
-        return
-    grid.attrs = [("class", "daa-metrics daa-metrics-wide")]
-    grid.children = [
-        _Element("div", [("class", "daa-metric")], [
-            _Element("div", [("class", "daa-metric-key")], [html.escape(key)]),
-            _Element("div", [("class", "daa-metric-value")], values[key]),
-        ])
-        for key in fields if key in values
-    ]
-    card.children = [child for child in card.children
-                     if not isinstance(child, _Element)
-                     or not {"daa-summary", "daa-note", "daa-details"}.intersection(child.classes())]
-
-
 def _readable(element):
     """Keep card content while making every included detail immediately visible."""
     if isinstance(element, str):
-        return html.escape(_READER_LABELS[html.unescape(element)]) if html.unescape(element) in _READER_LABELS else element
+        return element
     if element.tag in {"script", "iframe", "style"} or "daa-card-label" in element.classes():
         return ""
-    text = " ".join(element.text().split())
-    if "daa-metric" in element.classes():
-        key = element.find("daa-metric-key")
-        if key is not None and key.text() == "Output inference":
-            return ""
-    if text in _REDUNDANT_COPY or ("daa-diagnostic-note" in element.classes() and text.startswith("Termination:")):
-        return ""
-    if element.tag == "tr":
-        cells = [child for child in element.children if isinstance(child, _Element) and child.tag in {"td", "th"}]
-        if cells and cells[0].text() == "Restart stability":
-            return ""
     if element.tag == "details":
         summary = next((child for child in element.children
                         if isinstance(child, _Element) and child.tag == "summary"), None)
-        if summary is not None and summary.text() in _OMITTED_DETAILS:
-            return ""
         body = "".join(_readable(child) for child in element.children if child is not summary)
         if not body.strip():
             return ""
@@ -204,22 +113,253 @@ def _readable(element):
 _STAGES = [
     ("results", "Selected dimensionless relations"),
     ("formulation", "Problem formulation"),
-    ("dimensions", "Physical consistency and dimensional basis"),
+    ("dimensions", "Physical consistency and Buckingham–Π basis"),
     ("planning", "Analysis protocol"),
     ("regimes", "Physical-regime identification"),
     ("learning", "Dimensionless learning and simplification"),
 ]
 
 
-def report_sections(run_dir: Path | str) -> list[dict]:
-    """Return the last recorded card for each scientific stage and local scope.
+_REPORT_SUMMARIES = {"interpretation", "interpretation_evidence", "cost"}
 
-    Reading cards never runs a model, optimizer or recorder, and never writes to
-    the run. The last snapshot preserves failed or partial states as recorded.
-    """
-    source = Path(run_dir) / "evidence" / "display_bundles.json"
-    bundles = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else []
-    return _sections_from_bundles(bundles)
+
+def _report_sources(run_dir: Path) -> tuple[dict, list[dict]]:
+    state = run_dir / "state.json"
+    bundles = run_dir / "evidence" / "display_bundles.json"
+    return (json.loads(state.read_text(encoding="utf-8")) if state.is_file() else {},
+            json.loads(bundles.read_text(encoding="utf-8")) if bundles.is_file() else [])
+
+
+def report_sections(run_dir: Path | str) -> list[dict]:
+    """Read the scientific cards, interpretation, evidence and cost from a saved run."""
+    return report_sections_from_state(*_report_sources(Path(run_dir)))
+
+
+def report_sections_from_state(state: dict, bundles: list[dict]) -> list[dict]:
+    """Assemble the same report sections for saved and in-memory results."""
+    stages = _sections_from_bundles(bundles)
+    results = [section for section in stages if section["id"] == "results"]
+    details = [section for section in stages if section["id"] != "results"]
+    return results + _interpretation_sections(state) + details + _cost_sections(state.get("run_provenance"))
+
+
+def _summary_card(section_id: str, title: str, body: str) -> dict:
+    return {
+        "id": section_id,
+        "title": title,
+        "html": '<div class="daa-shell"><section class="daa-card">'
+                f'{body}</section></div>',
+    }
+
+
+def _reference_source(record: dict) -> str:
+    source = str(record.get("source") or "")
+    identifier = str(record.get("source_identifier") or "")
+    if not identifier:
+        return html.escape(source)
+    if identifier.lower().startswith("doi:"):
+        url = "https://doi.org/" + identifier[4:].strip()
+        link_text = identifier
+    else:
+        url = identifier
+        link_text = source or identifier
+    try:
+        parsed = urlsplit(url)
+        linked = parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+    except ValueError:
+        linked = False
+    if not linked:
+        return html.escape(" · ".join(dict.fromkeys(value for value in (source, identifier) if value)))
+    link = f'<a href="{html.escape(url, quote=True)}">{html.escape(link_text)}</a>'
+    return html.escape(source) + " · " + link if source and link_text != source else link
+
+
+def _interpretation_sections(state: dict) -> list[dict]:
+    retrieval = state.get("interpretation_knowledge_retrieval") or {}
+    records = {record["entry_id"]: record for record in retrieval.get("matches", []) or []
+               if record.get("entry_id")}
+    references = {key: number for number, key in enumerate(records, 1)}
+
+    def cited(record_ids):
+        links = [f'<a href="#interpretation-reference-{references[key]}">[{references[key]}]</a>'
+                 for key in record_ids if key in references]
+        return f' <span class="daa-interpretation-citations">{" ".join(links)}</span>' if links else ""
+
+    scope_cards = []
+    interpretation = state.get("final_interpretation") or {}
+    by_scope = {scope["scope_id"]: scope for scope in interpretation.get("scopes", [])}
+    workflow = state.get("workflow_result") or {}
+    for local in workflow.get("local_workflows", []) or []:
+        scope_id = local.get("scope_id")
+        scope = by_scope.get(scope_id)
+        if not scope:
+            continue
+        formulas = (local.get("final_solution") or {}).get("input_formulas") or []
+        groups = {group["group_index"]: group for group in scope.get("groups", [])}
+        group_cards = []
+        for index, formula in enumerate(formulas, 1):
+            group = groups.get(index)
+            if group:
+                group_cards.append(
+                    f'<div class="daa-formula">Π<sub>{index}</sub> = {html.escape(formula)}</div>'
+                    f'<p>{html.escape(group["explanation"])}{cited(group.get("record_ids", []))}</p>'
+                )
+        if group_cards:
+            scope_label = html.escape(scope_id.replace("_", " ").title())
+            joint = scope.get("joint_explanation")
+            joint_html = (f'<p><strong>Joint interpretation</strong> {html.escape(joint)}'
+                          f'{cited(scope.get("record_ids", []))}</p>') if joint else ""
+            scope_cards.append(f'<article class="daa-result"><h4>{scope_label}</h4>'
+                               + "".join(group_cards) + joint_html + "</article>")
+    body = ('<div class="daa-interpretation-scopes">' + "".join(scope_cards) + '</div>') if scope_cards else ""
+
+    if records:
+        cards = []
+        for key, record in records.items():
+            i = references[key]
+            name = html.escape(str(record.get("canonical_name") or key))
+            expression = html.escape(str(record.get("defining_expression") or ""))
+            meaning = html.escape(str(record.get("physical_interpretation") or ""))
+            source = _reference_source(record)
+            cards.append(f'<article class="daa-result" id="interpretation-reference-{i}">'
+                         f'<h4>[{i}] {name}</h4>'
+                         + (f'<div class="daa-formula">{expression}</div>' if expression else "")
+                         + (f'<p>{meaning}</p>' if meaning else "")
+                         + (f'<p>{source}</p>' if source else "") + '</article>')
+        body += ('<h4 class="daa-reference-heading" id="interpretation_evidence">'
+                 'Retrieved dimensionless relations</h4>'
+                 '<div class="daa-result-grid daa-reference-grid">' + "".join(cards) + '</div>')
+    return [_summary_card("interpretation", "Physical interpretation", body)] if body else []
+
+
+def _recorded_number(value) -> bool:
+    return type(value) in {int, float} and math.isfinite(value) and value >= 0
+
+
+_COST_STAGE_NODES = {
+    "Problem formulation": ("Analyzer", "Output_Binding_Checker"),
+    "Dimensional checking": ("Hallu_Checker",),
+    "Buckingham–Π basis": ("Basis_Decider", "Basis_Executor"),
+    "Analysis protocol": ("Workflow_Planner", "Workflow_Replanner"),
+    "Numerical analysis": ("Workflow_Executor",),
+    "Result interpretation": ("Workflow_Report",),
+    "Visualization": ("Visualizer",),
+}
+_COST_STAGE_LABELS = {node: stage for stage, nodes in _COST_STAGE_NODES.items() for node in nodes}
+
+
+def _cost_stage(node) -> str:
+    return _COST_STAGE_LABELS.get(node, str(node or "Unassigned").replace("_", " "))
+
+
+def _cost_total(rows: list[dict], field: str, format_value) -> str:
+    recorded = [row[field] for row in rows if _recorded_number(row.get(field))]
+    if rows and not recorded:
+        return "Not reported"
+    value = format_value(sum(recorded))
+    return value if len(recorded) == len(rows) else value + " + unreported"
+
+
+def _cost_stage_chart(node_timings) -> str:
+    if not isinstance(node_timings, list) or not node_timings:
+        return ""
+    stages = {}
+    for row in node_timings:
+        stages.setdefault(_cost_stage(row.get("node")), []).append(row)
+    ordered = sorted(stages, key=lambda label: list(_COST_STAGE_NODES).index(label)
+                     if label in _COST_STAGE_NODES else len(_COST_STAGE_NODES))
+    durations = {stage: sum(row["duration_seconds"] for row in rows
+                            if _recorded_number(row.get("duration_seconds")))
+                 for stage, rows in stages.items()}
+    maximum = max(durations.values()) or 1
+    bars = []
+    for stage in ordered:
+        duration = _cost_total(stages[stage], "duration_seconds", lambda value: f"{value:,.3f} s")
+        width = 100 * durations[stage] / maximum
+        bars.append(
+            '<div class="daa-cost-stage">'
+            f'<span class="daa-cost-stage-label">{html.escape(stage)}</span>'
+            f'<span class="daa-cost-bar-track"><span class="daa-cost-bar" style="width:{width:.6f}%"></span></span>'
+            f'<span class="daa-cost-stage-value">{duration}</span></div>'
+        )
+    return ('<figure class="daa-cost-chart" aria-label="Stage elapsed time">'
+            '<figcaption>Stage elapsed time</figcaption>' + "".join(bars) + '</figure>')
+
+
+def _cost_api_table(attempts) -> str:
+    if not isinstance(attempts, list) or not attempts:
+        return ""
+    groups = {}
+    for row in attempts:
+        stage = _cost_stage(row.get("node"))
+        kind = row.get("kind") or "unknown"
+        model = row.get("requested_model") or row.get("response_model") or "Not recorded"
+        groups.setdefault((stage, kind, str(model)), []).append(row)
+    stage_order = {stage: index for index, stage in enumerate(_COST_STAGE_NODES)}
+    ordered = sorted(groups, key=lambda key: (stage_order.get(key[0], len(stage_order)),
+                                              {"llm": 0, "embedding": 1}.get(key[1], 2)))
+    rows = []
+    for stage, kind, model in ordered:
+        calls = groups[(stage, kind, model)]
+        inputs = calls
+        if kind == "embedding":
+            inputs = [{"input_tokens": row.get("input_tokens")
+                       if _recorded_number(row.get("input_tokens")) else row.get("total_tokens")}
+                      for row in calls]
+        input_tokens = _cost_total(inputs, "input_tokens", lambda value: f"{int(value):,}")
+        output_tokens = ("—" if kind == "embedding" else
+                         _cost_total(calls, "output_tokens", lambda value: f"{int(value):,}"))
+        seconds = _cost_total(calls, "duration_seconds", lambda value: f"{value:,.3f}")
+        service = '<span class="daa-cost-service">Embedding</span>' if kind == "embedding" else ""
+        cells = (html.escape(stage), html.escape(model) + service,
+                 f"{len(calls):,}", input_tokens, output_tokens, seconds)
+        rows.append('<tr>' + "".join(f'<td>{value}</td>' for value in cells) + '</tr>')
+    return ('<div class="daa-front-scroll"><table class="daa-diagnostic-table daa-cost-table">'
+            '<caption>API usage by stage</caption><thead><tr>'
+            '<th scope="col">Stage</th><th scope="col">Model</th><th scope="col">Requests</th>'
+            '<th scope="col">Input tokens</th><th scope="col">Output tokens</th>'
+            '<th scope="col">API time (s)</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
+
+
+def _cost_sections(provenance: dict | None) -> list[dict]:
+    if not provenance:
+        return []
+    attempts = provenance.get("http_attempts")
+    requests = "Not recorded"
+    seconds = "Not recorded"
+    inputs = outputs = embedding_tokens = "Not recorded"
+
+    def tokens(value):
+        return f"{int(value):,}"
+
+    def duration(value):
+        return f"{value:,.3f} s"
+
+    if isinstance(attempts, list):
+        llm = [row for row in attempts if row.get("kind") == "llm"]
+        embeddings = [row for row in attempts if row.get("kind") == "embedding"]
+        requests = f"{len(attempts):,} ({len(llm):,} LLM, {len(embeddings):,} embedding)"
+        seconds = _cost_total(attempts, "duration_seconds", duration)
+        inputs = _cost_total(llm, "input_tokens", tokens)
+        outputs = _cost_total(llm, "output_tokens", tokens)
+        embedding_tokens = _cost_total(embeddings, "total_tokens", tokens)
+
+    wall = provenance.get("wall_seconds")
+    metrics = (
+        ("Total wall time", duration(wall) if _recorded_number(wall) else "Not recorded"),
+        ("Cumulative API request time", seconds),
+        ("API requests", requests),
+        ("LLM input tokens", inputs),
+        ("LLM output tokens", outputs),
+        ("Embedding tokens", embedding_tokens),
+    )
+    body = '<div class="daa-metrics">' + "".join(
+        f'<div class="daa-metric"><div class="daa-metric-key">{label}</div>'
+        f'<div class="daa-metric-value">{value}</div></div>'
+        for label, value in metrics
+    ) + '</div>'
+    body += _cost_stage_chart(provenance.get("node_timings")) + _cost_api_table(attempts)
+    return [_summary_card("cost", "Execution time and API usage", body)]
 
 
 def _sections_from_bundles(bundles: list[dict]) -> list[dict]:
@@ -236,18 +376,14 @@ def _sections_from_bundles(bundles: list[dict]) -> list[dict]:
                 stage = "results"
             elif title == "Problem formulation":
                 stage = "formulation"
-            elif title in {"Physical consistency", "Dimensional basis"}:
+            elif title in {"Physical consistency", "Buckingham–Π basis"}:
                 stage = "dimensions"
             elif title == "Analysis protocol":
                 stage = "planning"
-                _promote_metrics(card, _PLANNING_FIELDS)
-            elif title in {"Mechanism evidence", "Physical-regime identification"}:
+            elif title == "Physical-regime identification":
                 stage = "regimes"
-                title_element.children = ["Physical-regime identification"]
             elif title.startswith("Similarity-class screening") or "candidate k=" in title or title in {"global", "Local model selection"} or title.startswith("regime_"):
                 stage = "learning"
-                if title.startswith("Similarity-class screening"):
-                    _promote_metrics(card, _SCREENING_FIELDS)
             else:
                 continue
             cards[title] = (stage, _readable(card))
@@ -292,6 +428,24 @@ def report_styles() -> str:
     .daa-report-stage > summary, .daa-report-stage h3 {overflow-wrap:anywhere;}
     .daa-report-stage {margin:1.25rem 0;border:1px solid #d9dee5;padding:1rem;}
     .daa-report-stage > summary {font:600 1.15rem Georgia,serif;cursor:pointer;}
+    .daa-interpretation-scopes {display:grid;gap:10px;margin-top:10px;}
+    .daa-interpretation-citations {white-space:nowrap;}
+    .daa-reference-heading {margin:24px 0 12px;font-size:17px;}
+    .daa-reference-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+    .daa-cost-chart {margin:24px 0;font-family:"Times New Roman",Times,serif;}
+    .daa-cost-chart figcaption {font-size:18px;font-weight:600;margin-bottom:14px;}
+    .daa-cost-stage {display:grid;grid-template-columns:minmax(130px,190px) minmax(50px,1fr) minmax(78px,auto);align-items:center;gap:14px;margin:10px 0;}
+    .daa-cost-stage-label {font-size:15px;line-height:1.25;overflow-wrap:anywhere;}
+    .daa-cost-stage-value {font-size:15px;text-align:right;font-variant-numeric:tabular-nums;}
+    .daa-cost-bar-track {display:block;background:#edf3f5;border-radius:3px;overflow:hidden;height:16px;}
+    .daa-cost-bar {display:block;height:100%;background:#2a7285;border-radius:3px;}
+    .daa-cost-table {min-width:650px;font-family:"Times New Roman",Times,serif;font-variant-numeric:tabular-nums;}
+    .daa-cost-table caption {text-align:left;font-family:"Times New Roman",Times,serif;font-size:18px;font-weight:600;padding:0 0 10px;}
+    .daa-cost-table th,.daa-cost-table td {font-family:"Times New Roman",Times,serif;padding:10px 12px;border-bottom:1px solid #dde5e9;}
+    .daa-cost-table th:nth-child(n+3),.daa-cost-table td:nth-child(n+3) {text-align:right;white-space:nowrap;}
+    .daa-cost-service {display:block;font-size:12px;color:#657982;margin-top:3px;}
+    @media (max-width:640px) { .daa-reference-grid {grid-template-columns:1fr;} }
+    @media (max-width:480px) { .daa-cost-stage {grid-template-columns:minmax(90px,1fr) minmax(40px,1.1fr) minmax(66px,auto);gap:9px;} .daa-cost-stage-label,.daa-cost-stage-value {font-size:13px;} }
     </style>"""
 
 
@@ -312,6 +466,37 @@ def report_figures(run_dir: Path | str) -> list[Path]:
     return originals or images
 
 
+def report_figure_html(data_bytes: bytes, label: str) -> str:
+    encoded = base64.b64encode(data_bytes).decode("ascii")
+    return ('<figure class="daa-report-figure"><img src="data:image/png;base64,'
+            + encoded + '" alt="' + html.escape(label, quote=True) + '"></figure>')
+
+
+def render_report_content(sections, figure_html, *, fallback_html=()) -> str:
+    """Lay out the report independently of the notebook, web or file wrapper."""
+    content = [section["html"] for section in sections if section["id"] == "results"]
+    if not any(section["id"] not in _REPORT_SUMMARIES for section in sections):
+        content.extend(fallback_html or ["<p>Scientific stage cards are unavailable for this run.</p>"])
+    content.extend(figure_html)
+    for section in sections:
+        if section["id"] != "results":
+            expanded = " open" if section["id"] == "interpretation" else ""
+            content.append('<details class="daa-report-stage" id="' + section["id"] + '"' + expanded + '><summary>'
+                           + html.escape(section["title"]) + '</summary>' + section["html"] + '</details>')
+    return "".join(content)
+
+
+def render_report_body(run_dir: Path | str) -> str:
+    """Render a saved report body for embedding in another page."""
+    run_dir = Path(run_dir)
+    state, bundles = _report_sources(run_dir)
+    sections = report_sections_from_state(state, bundles)
+    figures = (report_figure_html(figure.read_bytes(), figure.stem.replace("_", " "))
+               for figure in report_figures(run_dir))
+    fallback = _standalone_html(bundles) if all(section["id"] in _REPORT_SUMMARIES for section in sections) else ()
+    return render_report_content(sections, figures, fallback_html=fallback)
+
+
 def render_report(run_dir: Path | str) -> str:
     """Render the selected run's scientific cards and figures as standalone HTML."""
     run_dir = Path(run_dir)
@@ -320,26 +505,11 @@ def render_report(run_dir: Path | str) -> str:
     status = manifest.get("status", "unknown")
     run_status = ('<p class="daa-run-status">Run status: ' + html.escape(str(status)) + '</p>'
                   if status != "completed" else "")
-    sections = report_sections(run_dir)
-    content = [section["html"] for section in sections if section["id"] == "results"]
-    if not sections:
-        source = run_dir / "evidence" / "display_bundles.json"
-        bundles = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else []
-        content.extend(_standalone_html(bundles) or ["<p>Scientific stage cards are unavailable for this run.</p>"])
-    for figure in report_figures(run_dir):
-        encoded = base64.b64encode(figure.read_bytes()).decode("ascii")
-        content.append('<figure class="daa-report-figure"><img src="data:image/png;base64,'
-                       + encoded + '" alt="' + html.escape(figure.stem.replace("_", " "), quote=True)
-                       + '"></figure>')
-    for section in sections:
-        if section["id"] != "results":
-            content.append('<details class="daa-report-stage" id="' + section["id"] + '"><summary>'
-                           + html.escape(section["title"]) + '</summary>' + section["html"] + '</details>')
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>' + title + '</title>' + report_styles()
             + '<style>body{font:16px/1.5 Arial,sans-serif;margin:2rem auto;max-width:1180px;padding:0 1.25rem;color:#17202a}h1{font-family:Georgia,serif;font-size:2rem;overflow-wrap:anywhere}</style>'
-            '</head><body><h1>' + title + '</h1>' + run_status + "".join(content) + "</body></html>")
+            '</head><body><h1>' + title + '</h1>' + run_status + render_report_body(run_dir) + "</body></html>")
 
 
 def export_report(run_dir: Path | str, output_path: Path | str) -> Path:

@@ -528,7 +528,8 @@ def _plot_generic_regime_partition(
         )
         _save_vector_figures(fig, save_path)
         saved = str(save_path)
-    plt.show()
+    if not _presentation._collect_report_figure(fig, saved):
+        plt.show()
     plt.close(fig)
     return saved
 
@@ -782,7 +783,8 @@ def adaptive_visualizer_node(state: _schemas.AdaptiveWorkflowState):
     hp = dict(state.get("manual_hyperparams", {}) or {})
     enabled = bool(hp.get("enable_workflow_visualization", True))
     _presentation.display_workflow_stage(
-        "Stage 7/7 · Data-collapse visualization",
+        "Evidence figures",
+        stage_label="Stage 07",
         status="running" if enabled else "skipped",
         summary=(
             "Preparing regime-partition figures, model-selection evidence, "
@@ -806,7 +808,8 @@ def adaptive_visualizer_node(state: _schemas.AdaptiveWorkflowState):
     ]
     if not make_regime_plot and not local_workflows:
         _presentation.display_workflow_stage(
-            "Stage 7/7 · Data-collapse visualization",
+            "Evidence figures",
+            stage_label="Stage 07",
             status="skipped",
             summary="No accepted regime partition or successful local workflow is available for plotting.",
             hyperparameters=hp,
@@ -825,7 +828,8 @@ def adaptive_visualizer_node(state: _schemas.AdaptiveWorkflowState):
         Y_all = frame[[state["output_var"]]].to_numpy(dtype=float)
     except Exception as exc:
         _presentation.display_workflow_stage(
-            "Stage 7/7 · Data-collapse visualization",
+            "Evidence figures",
+            stage_label="Stage 07",
             status="warning",
             summary=f"Visualization data loading failed: {exc}",
             hyperparameters=hp,
@@ -906,7 +910,8 @@ def adaptive_visualizer_node(state: _schemas.AdaptiveWorkflowState):
                     _save_vector_figures(fig, save_path)
                     saved_files.append(str(save_path))
                 generated_count += 1
-                plt.show()
+                if not _presentation._collect_report_figure(fig, save_path if _config.SAVE_PLOT else None):
+                    plt.show()
                 plt.close(fig)
             except Exception as exc:
                 plot_errors.append(
@@ -932,7 +937,8 @@ def adaptive_visualizer_node(state: _schemas.AdaptiveWorkflowState):
                     _save_vector_figures(fig, save_path)
                     saved_files.append(str(save_path))
                 generated_count += 1
-                plt.show()
+                if not _presentation._collect_report_figure(fig, save_path if _config.SAVE_PLOT else None):
+                    plt.show()
             except Exception as exc:
                 plot_errors.append(f"{scope_id} GPR surface: {exc}")
             finally:
@@ -946,7 +952,8 @@ def adaptive_visualizer_node(state: _schemas.AdaptiveWorkflowState):
         else "No visualization could be generated."
     )
     _presentation.display_workflow_stage(
-        "Stage 7/7 · Data-collapse visualization",
+        "Evidence figures",
+        stage_label="Stage 07",
         status=status,
         summary=summary,
         rows=[

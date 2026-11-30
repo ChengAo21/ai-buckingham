@@ -4,8 +4,12 @@ from __future__ import annotations
 import os
 import json
 import numpy as np
-from IPython.display import display, HTML, Image
+from IPython.display import display as _ipython_display, HTML, Image
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
+from io import BytesIO
+from pathlib import Path
 from typing import List, Any, Optional
 import html
 from . import config as _config
@@ -16,6 +20,99 @@ from . import workflow as _workflow
 
 
 _AGENT_EDITORIAL_STYLE_LOADED = False
+_RUN_PRESENTATION = ContextVar("buckingham_run_presentation", default=None)
+_DEFER_FINAL_REPORT = ContextVar("buckingham_defer_final_report", default=False)
+
+
+class _RunPresentation:
+    def __init__(self):
+        self.bundles = []
+        self.figures = []
+        self.frontend = {}
+
+    def update(self, card):
+        self.bundles.append({"text/html": card.data})
+
+
+@contextmanager
+def defer_final_report():
+    """Leave final rendering to the entry point that records the run."""
+    token = _DEFER_FINAL_REPORT.set(True)
+    try:
+        yield
+    finally:
+        _DEFER_FINAL_REPORT.reset(token)
+
+
+@contextmanager
+def _present_workflow_node(run):
+    token = _RUN_PRESENTATION.set(run)
+    try:
+        yield
+    finally:
+        _RUN_PRESENTATION.reset(token)
+
+
+def _in_memory_report():
+    if not _DEFER_FINAL_REPORT.get():
+        return _RUN_PRESENTATION.get()
+    return None
+
+
+def display(*objects, **kwargs):
+    run = _in_memory_report()
+    if run is None or not all(isinstance(obj, HTML) for obj in objects):
+        return _ipython_display(*objects, **kwargs)
+    for obj in objects:
+        run.update(obj)
+    return run if kwargs.get("display_id") else None
+
+
+def _collect_report_figure(figure, saved_path):
+    run = _in_memory_report()
+    if run is None:
+        return False
+    if not saved_path:
+        with BytesIO() as target:
+            figure.savefig(target, format="png")
+            run.figures.append(target.getvalue())
+    return True
+
+
+def _display_completed_report(run, state):
+    """Display the same final cards as an exported report for direct graph runs."""
+    try:
+        if _DEFER_FINAL_REPORT.get():
+            return
+        from .reports import (
+            _standalone_html,
+            report_figure_html,
+            report_sections_from_state,
+            report_styles,
+            render_report_content,
+        )
+
+        images = sorted(
+            (Path(value) for value in state.get("visualization_files") or ()),
+            key=lambda path: path.name,
+        )
+        figures = [
+            report_figure_html(path.read_bytes(), path.stem.replace("_", " "))
+            for path in images
+            if path.suffix.lower() == ".png" and path.is_file()
+        ]
+        if not figures:
+            figures = [
+                report_figure_html(data, f"Figure {index}")
+                for index, data in enumerate(run.figures, start=1)
+            ]
+        sections = report_sections_from_state(state, run.bundles)
+        body = render_report_content(sections, figures, fallback_html=_standalone_html(run.bundles))
+        _ipython_display(HTML(report_styles() + body))
+    finally:
+        run.bundles.clear()
+        run.figures.clear()
+        run.frontend.clear()
 
 
 _AGENT_EDITORIAL_CSS = r"""
@@ -362,7 +459,7 @@ _REGIME_PLOT_COLORS = [
 
 def _inject_agent_editorial_styles() -> None:
     global _AGENT_EDITORIAL_STYLE_LOADED
-    if not _AGENT_EDITORIAL_STYLE_LOADED:
+    if _RUN_PRESENTATION.get() is None and not _AGENT_EDITORIAL_STYLE_LOADED:
         display(HTML(_AGENT_EDITORIAL_CSS))
         _AGENT_EDITORIAL_STYLE_LOADED = True
 
@@ -385,33 +482,16 @@ def _ui_text(value: Any, max_length: int=220) -> str:
     return result
 
 
-def _stage_identity(title: str) -> tuple[str, str]:
+def _stage_identity(title: str, stage_label: Optional[str] = None) -> tuple[str, str]:
     raw = str(title).strip()
-    exact = {
-        "Dimensional Analysis Agent": ("Research workflow", "Dimensional Analysis Agent"),
-        "Stage 1/7 · Problem and variable analysis": ("Stage 01", "Problem formulation"),
-        "Stage 2/7 · Physics consistency audit": ("Stage 02", "Physical consistency"),
-        "Stage 3/7 · Buckingham–Pi basis": ("Stage 03", "Dimensional basis"),
-        "Stage 4/7 · Workflow planner": ("Stage 04", "Analysis protocol"),
-        "Stage 5/7 · Mechanism screening": ("Stage 05A", "Physical-regime identification"),
-        "Stage 5/7 · Numerical workflow execution": ("Stage 05B", "Local model selection"),
-        "Stage 6/7 · Final summary": ("Stage 06", "Selected relations"),
-        "Stage 7/7 · Data-collapse visualization": ("Stage 07", "Evidence figures"),
-    }
-    if raw in exact:
-        return exact[raw]
+    if stage_label is not None:
+        return str(stage_label).strip(), raw
     if raw.startswith("Local adaptive workflow"):
         return "Local analysis", raw.replace("Local adaptive workflow · ", "")
     if "candidate k=" in raw:
         return "Model evidence", raw
-    if "count decision" in raw or "skipped k=" in raw or " failed" in raw:
+    if "skipped k=" in raw or " failed" in raw:
         return "Model selection", raw
-    if raw.endswith("· sparsification"):
-        return "Parsimony check", raw.split(" · ")[0]
-    if raw.endswith("· rationalization"):
-        return "Formula refinement", raw.split(" · ")[0]
-    if raw.endswith("· local workflow complete"):
-        return "Local result", raw.split(" · ")[0]
     return "Workflow event", raw
 
 
@@ -452,6 +532,7 @@ def _details_html(rows=None, bullets=None, code=None) -> str:
 def display_workflow_stage(
     title: str,
     *,
+    stage_label: Optional[str] = None,
     status: str = "running",
     summary: Optional[str] = None,
     rows: Optional[List[tuple[str, Any]]] = None,
@@ -464,7 +545,7 @@ def display_workflow_stage(
     if not _workflow_ui_enabled(hyperparameters):
         return
     _inject_agent_editorial_styles()
-    kicker, clean_title = _stage_identity(title)
+    kicker, clean_title = _stage_identity(title, stage_label)
     tone, status_label, status_class = _status_style(status)
 
     all_rows = list(rows or [])
@@ -560,7 +641,7 @@ def display_workflow_path(
     cells = []
     for index, stage in enumerate(stage_list, start=1):
         raw = str(stage)
-        clean = raw.replace("_", " ").replace("Buckingham-Pi", "Dimensional basis")
+        clean = raw.replace("_", " ")
         zero_based_index = index - 1
         if zero_based_index <= completed_index:
             state_class = " complete"
@@ -608,7 +689,7 @@ def display_agent_run_header(
     display(HTML(html_block))
     display_workflow_path(
         [
-            "problem formulation", "physical consistency", "dimensional basis",
+            "problem formulation", "physical consistency", "Buckingham–Π basis",
             "analysis protocol", "physical-regime identification", "local model selection",
             "selected relations", "evidence figures",
         ],
@@ -621,7 +702,8 @@ def display_agent_run_header(
 def display_basis_summary(input_vars, output_var, pi_formulas, output_resolution, hyperparameters=None) -> None:
     formulas = [f"{name} = {formula}" for name, formula in (pi_formulas or {}).items()]
     display_workflow_stage(
-        "Stage 3/7 · Buckingham–Pi basis",
+        "Buckingham–Π basis",
+        stage_label="Stage 03",
         status="completed",
         summary=(
             "A full-precision generating basis of the dimensional null space was constructed. "
@@ -646,7 +728,7 @@ def display_compiled_plan(plan, compiled, provenance, hyperparameters=None) -> N
     input_constraints = local.get('fixed_in_power') or {}
     output_constraints = local.get('fixed_out_power') or {}
     display_workflow_stage(
-        'Stage 4/7 · Workflow planner', status='completed',
+        'Analysis protocol', stage_label='Stage 04', status='completed',
         rows=[
             ('Protocol', str(compiled.get('template', '')).replace('_', ' ')),
             ('Similarity', similarity_type.replace('_', ' ')),
@@ -1138,11 +1220,7 @@ def display_local_final(
         )
 
 
-def display_final_workflow_summary(
-    state: dict,
-    deterministic_report: str,
-    report_text: str,
-) -> None:
+def display_final_workflow_summary(state: dict) -> None:
     """Display the final deterministic results with paired formula representations."""
     hp = dict(state.get("manual_hyperparams", {}) or {})
     result = state.get("workflow_result", {}) or {}
@@ -1254,105 +1332,16 @@ def display_final_workflow_summary(
             hyperparameters=hp,
         )
 
-    if (
-        hp.get("show_llm_report_in_notebook", True)
-        and str(report_text).strip()
-        and str(report_text).strip() != str(deterministic_report).strip()
-    ):
-        interpretation_kb = state.get("interpretation_knowledge_retrieval", {}) or {}
-        grounding_note = ""
-        rag_evidence_html = ""
-        if interpretation_kb.get("status") == "success":
-            grounding_note = (
-                "<div class='daa-diagnostic-note'>"
-                "Knowledge grounding · documented dimensionless relations · "
-                + html.escape(_ui_text(interpretation_kb.get("embedding_model"), 80))
-                + " · retrieved "
-                + html.escape(_ui_text(interpretation_kb.get("n_retrieved_records", 0), 40))
-                + " reference records</div>"
-            )
-
-            rag_matches = list(interpretation_kb.get("matches", []) or [])
-            if rag_matches:
-                rag_rows = []
-                for match in rag_matches:
-                    rag_rows.append(
-                    "<tr>"
-                    "<td><strong>"
-                    + html.escape(str(match.get("canonical_name", "—")))
-                    + "</strong></td>"
-                    "<td>"
-                    + html.escape(_ui_text(match.get("domain", "—"), 100))
-                    + "</td>"
-                    "<td class='num'>"
-                    + html.escape(
-                        f"{float(match.get('retrieval_score', 0.0)):.3f}"
-                    )
-                    + "</td>"
-                    "<td class='num'>"
-                    + html.escape(
-                        f"{float(match.get('lexical_score', 0.0)):.3f}"
-                    )
-                    + "</td>"
-                    "<td class='num'>"
-                    + html.escape(
-                        f"{float(match.get('semantic_score', 0.0)):.3f}"
-                    )
-                    + "</td>"
-                    "<td>"
-                    + html.escape(
-                        str(match.get("retrieval_mode", "—")).replace("_", " ")
-                    )
-                    + "</td>"
-                    "</tr>"
-                    )
-
-                rag_evidence_html = (
-                    "<details class='daa-details'>"
-                    "<summary>"
-                    "Retrieved dimensionless knowledge · top 3 matches"
-                    "</summary>"
-
-                    "<table class='daa-diagnostic-table'>"
-
-                    "<thead>"
-                    "<tr>"
-                    "<th>Relation</th>"
-                    "<th>Domain</th>"
-                    "<th class='num'>Score</th>"
-                    "<th class='num'>Lexical</th>"
-                    "<th class='num'>Semantic</th>"
-                    "<th>Mode</th>"
-                    "</tr>"
-                    "</thead>"
-
-                    "<tbody>"
-                    + "".join(rag_rows)
-                    + "</tbody>"
-
-                    "</table>"
-                    "</details>"
-                )
-
-        display(HTML(
-            "<div class='daa-shell'><section class='daa-card' data-tone='muted'>"
-            "<div class='daa-card-label'>Model output</div>"
-            f"<div class='daa-summary'>{html.escape(_ui_text(report_text, 2000))}</div>"
-            f"{grounding_note}"
-            f"{rag_evidence_html}"
-            "</section></div>"
-        ))
-
 
 def save_State_2md(state: dict, save_name: str, if_save=False):
     """Save one compact, human-readable Markdown report instead of dumping the full state."""
     case_name = save_name.split('_')[0].upper()
     wk_space = str(_config.OUTPUT_DIR / case_name)
-    os.makedirs(wk_space, exist_ok=True)
     save_path = os.path.join(wk_space, f'{save_name}.md')
     if not if_save:
-        print(f'⚠️ To path {save_path} State save NOT ON.')
         return save_path
+
+    os.makedirs(wk_space, exist_ok=True)
 
     def md_text(value, max_length=1500):
         if value is None or value == '':
@@ -1401,14 +1390,6 @@ def save_State_2md(state: dict, save_name: str, if_save=False):
             handle.write('| ' + ' | '.join((md_cell(v, 1200) for v in row)) + ' |\n')
         handle.write('\n')
 
-    def write_rag_evidence_block(handle, summary: str, evidence: Any) -> None:
-        text = str(evidence or '').strip()
-        if not text:
-            return
-        handle.write('<details>\n')
-        handle.write(f'<summary>{md_cell(summary, 160)}</summary>\n\n')
-        handle.write(text + '\n\n')
-        handle.write('</details>\n\n')
     result = state.get('workflow_result', {}) or {}
     compiled = state.get('compiled_workflow', {}) or {}
     local_options = compiled.get('local_workflow', {}) or {}
@@ -1428,7 +1409,7 @@ def save_State_2md(state: dict, save_name: str, if_save=False):
             f.write("Front-end report formatting warning: " + str(display_error) + "\n\n")
         basis = state.get('basis_pi_formulas', {}) or {}
         if basis:
-            f.write('### Buckingham–Pi basis\n\n')
+            f.write('### Buckingham–Π basis\n\n')
             f.write('| Group | Formula |\n|---|---|\n')
             for name, formula in basis.items():
                 f.write(f'| {md_cell(name, 80)} | `{md_cell(formula, 500)}` |\n')
@@ -1489,17 +1470,6 @@ def save_State_2md(state: dict, save_name: str, if_save=False):
                         feature_basis = 'mixed log-Π and raw Π coordinates' if signed_pi else 'log-Π basis'
                         direction_label = 'Mapped basis coefficients' if signed_pi else 'Leading direction (physical vars)'
                         write_wide_table(f, headers=['Regime', 'Samples', 'Fraction', 'λmax / λmin', 'Eigenvalues', f'Leading eigenvector ({feature_basis})', direction_label], rows=cluster_rows)
-                        for cluster in clusters:
-                            regime_id = int(cluster.get('regime_id', cluster.get('cluster', 0))) + 1
-                            f.write(f'**R{regime_id} full eigenvectors in {feature_basis}**\n\n')
-                            f.write('```json\n')
-                            f.write(json.dumps(cluster.get('eigenvectors_in_log_base_pi', []), ensure_ascii=False, indent=2))
-                            f.write('\n```\n\n')
-                            direction_basis = 'input exponent basis' if signed_pi else 'physical variables'
-                            f.write(f'**R{regime_id} full dimensionless directions in {direction_basis}**\n\n')
-                            f.write('```json\n')
-                            f.write(json.dumps(cluster.get('dimensionless_exponent_directions_in_physical_variables', []), ensure_ascii=False, indent=2))
-                            f.write('\n```\n\n')
         f.write('## 5. Selected results\n\n')
         if not local_workflows:
             f.write('No successful local workflow was recorded.\n\n')
@@ -1519,30 +1489,18 @@ def save_State_2md(state: dict, save_name: str, if_save=False):
             f.write('**Physical-variable relation(s)**\n\n')
             f.write('```text\n' + ('\n'.join(map(str, input_formulas)) if input_formulas else '—') + '\n```\n\n')
             if basis_formulas:
-                f.write('**Buckingham–Pi coordinate form(s)**\n\n')
+                f.write('**Buckingham–Π coordinate form(s)**\n\n')
                 f.write('```text\n' + '\n'.join(map(str, basis_formulas)) + '\n```\n\n')
             if output_formula:
                 f.write('**Output scaling**\n\n')
                 f.write(f'```text\n{output_formula}\n```\n\n')
-            uncertainty = _plotting._candidate_uncertainty(final)
-            diagnostics = {'lock_reason': local.get('lock_reason'), 'count_decisions': local.get('count_decisions', []), 'restart_statistics': {'selection_mode': final.get('selection_mode'), 'restart_seeds': final.get('restart_seeds', []), 'restart_count': final.get('restart_count'), 'scope': uncertainty['restart_scope'], 'mi_std': uncertainty['restart_mi_std'], 'score_std': uncertainty['restart_score_std']}, 'subsampling_statistics': {'scope': uncertainty['subsampling_scope'], 'mi_std': uncertainty['subsample_mi_std'], 'score_std': uncertainty['subsample_score_std']}, 'combined_uncertainty': {'combination_rule': 'sqrt(restart_std^2 + subsample_std^2)', 'mi_std': uncertainty['combined_mi_std'], 'score_std': uncertainty['combined_score_std']}, 'similarity_screening': local.get('similarity_screening', {}), 'review_flags': local.get('review_flags', {})}
-            f.write('<details>\n<summary>Diagnostics</summary>\n\n```json\n')
-            f.write(json.dumps(diagnostics, ensure_ascii=False, indent=2, default=str))
-            f.write('\n```\n\n</details>\n\n')
-        final_report = state.get('final_report')
-        if final_report:
-            f.write('## 6. Model output\n\n')
-            f.write(md_text(final_report, 5000) + '\n\n')
-            interpretation_rag = state.get('interpretation_knowledge_retrieval', {}) or {}
-            if interpretation_rag:
-                f.write('### Dimensionless-relation retrieval provenance\n\n')
-                write_table(f, [('Retrieval status', interpretation_rag.get('status', '—')), ('Knowledge base', interpretation_rag.get('kb_path', '—')), ('Knowledge-base SHA256', interpretation_rag.get('kb_sha256', '—')), ('Embedding provider', interpretation_rag.get('embedding_provider', '—')), ('Embedding model', interpretation_rag.get('embedding_model', '—')), ('Embedding base URL', interpretation_rag.get('embedding_base_url', '—')), ('Embedding cache', interpretation_rag.get('embedding_cache_path', '—')), ('Embedding status', interpretation_rag.get('embedding_status', '—')), ('Retrieval mode', interpretation_rag.get('retrieval_mode', '—')), ('Retrieved records', interpretation_rag.get('n_retrieved_records', 0)), ('Interpretation top-k', interpretation_rag.get('top_k', globals().get('KNOWLEDGE_INTERPRETATION_TOP_K', '—'))), ('Lexical fallback allowed', interpretation_rag.get('allow_lexical_fallback', globals().get('KNOWLEDGE_ALLOW_LEXICAL_FALLBACK', '—')))])
-                interpretation_rows = []
-                for rank, match in enumerate(interpretation_rag.get('matches', []) or [], start=1):
-                    interpretation_rows.append([rank, match.get('canonical_name', '—'), match.get('symbols', '—'), match.get('aliases', '—'), match.get('defining_expression', '—'), match.get('physical_interpretation', '—'), match.get('domain', '—'), match.get('retrieval_score', '—'), match.get('lexical_score', '—'), match.get('semantic_score', '—'), match.get('retrieval_mode', '—'), match.get('source', '—'), match.get('source_identifier', '—'), match.get('confidence', '—')])
-                if interpretation_rows:
-                    write_wide_table(f, headers=['Rank', 'Canonical name', 'Symbols', 'Aliases', 'Defining expression', 'Physical interpretation', 'Domain', 'Retrieval score', 'Lexical score', 'Semantic score', 'Retrieval mode', 'Source', 'Source identifier', 'Confidence'], rows=interpretation_rows)
-                write_rag_evidence_block(f, 'Dimensionless-relation evidence supplied to Model output', interpretation_rag.get('evidence_markdown', ''))
+            write_table(f, [('Uncertainty', _candidate_uncertainty_text(final))])
+        from .reports import _interpretation_sections, render_report_content, report_styles
+        interpretation = _interpretation_sections(state)
+        if interpretation:
+            f.write(report_styles() + render_report_content(
+                interpretation, (), fallback_html=("",),
+            ) + "\n\n")
         figures = state.get('visualization_files', []) or []
         if figures:
             f.write('## 7. Generated figures\n\n')
@@ -1553,8 +1511,8 @@ def save_State_2md(state: dict, save_name: str, if_save=False):
             _write_run_provenance_markdown(f, state)
         except Exception as recording_error:
             print('[Recording warning] Markdown provenance: ' + type(recording_error).__name__)
-    print(f'✅ State saved to markdown: {save_path}')
     return save_path
+
 
 
 _FRONTEND_PRESENTATION = {}
@@ -1592,11 +1550,6 @@ def _frontend_table(headers, rows, matrix=False):
 
 def _frontend_details(title, body, opened=False):
     return "<details class='daa-details'" + (' open' if opened else '') + '><summary>' + html.escape(str(title)) + '</summary>' + body + '</details>'
-
-
-def _frontend_raw(title, value):
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2, default=str)
-    return _frontend_details(title, '<pre>' + html.escape(text) + '</pre>')
 
 
 def _frontend_si(vector):
@@ -1653,35 +1606,6 @@ def _frontend_ledger_html(ledger, contract=None):
     return result
 
 
-def _frontend_query_rows(query):
-    prefixes = ('Target CSV variable:', 'Local problem description:', 'Problem domain/context:', 'Analyzer interpretation:')
-    fields = []
-    for line in str(query).splitlines():
-        prefix = next((p for p in prefixes if line.startswith(p)), None)
-        if prefix:
-            fields.append([prefix[:-1], line[len(prefix):].lstrip()])
-        elif fields:
-            fields[-1][1] += '\n' + line
-        else:
-            fields.append(['Query text', line])
-    return fields
-
-
-def _frontend_record_html(record, visible=True):
-    title = record.get('canonical_quantity') or 'Retrieved physical quantity'
-    identifier = record.get('entry_id', 'Not recorded')
-    rows = [(label, record.get(key)) for label, key in (
-        ('Entry ID', 'entry_id'), ('Definition', 'definition'), ('SI dimensions', 'si_dimension'),
-        ('Vector [M,L,T,I,Theta,N,J]', 'dimension_vector'), ('SI unit', 'si_unit'),
-        ('Domain', 'domain'), ('Ambiguity notes', 'ambiguity_notes'), ('Source', 'source'),
-        ('Source identifier', 'source_identifier'), ('Lexical score', 'lexical_score'),
-        ('Semantic score', 'semantic_score'), ('Hybrid score', 'hybrid_score'), ('Retrieval mode', 'retrieval_mode'))]
-    body = '<article class="daa-result"><h4>' + _frontend_escape(title) + '</h4>'
-    body += "<div class='daa-front-caption'>" + _frontend_escape(identifier) + (' · visible to Checker' if visible else ' · not included in the Checker-visible evidence limit') + '</div>'
-    body += _frontend_table(['Record field', 'Retrieved value'], rows) + '</article>'
-    return body
-
-
 def _frontend_retrieval_html(retrieval):
     if not isinstance(retrieval, dict) or not retrieval:
         return "<div class='daa-front-caption'>Retrieval has not completed for this audit round.</div>"
@@ -1690,26 +1614,6 @@ def _frontend_retrieval_html(retrieval):
     result = _frontend_table(['Retrieval', 'Observed value'], metadata)
     if retrieval.get('error'):
         result += "<div class='daa-note'>" + _frontend_escape(retrieval['error']) + '</div>'
-    queries = retrieval.get('queries_by_variable') or {}
-    matches = retrieval.get('matches_by_variable') or {}
-    visible = retrieval.get('evidence_records_visible_by_variable')
-    sections = []
-    for name in dict.fromkeys(list(queries) + list(matches)):
-        part = "<div class='daa-section-title'>Input " + _frontend_escape(name) + '</div>'
-        if name in queries:
-            part += _frontend_table(['Actual query field', 'Exact query value'], _frontend_query_rows(queries[name]))
-            part += "<div class='daa-front-caption'>Query SHA256: " + _frontend_escape((retrieval.get('query_sha256_by_variable') or {}).get(name)) + ' · Observed in retriever: ' + _frontend_escape((retrieval.get('query_observed_in_retriever_by_variable') or {}).get(name)) + '</div>'
-        cards = []
-        for record in matches.get(name, []) or []:
-            is_visible = visible is None or str(record.get('entry_id', '')) in visible.get(name, [])
-            cards.append(_frontend_record_html(record, is_visible))
-        part += "<div class='daa-result-grid'>" + ''.join(cards) + '</div>' if cards else "<div class='daa-front-caption'>No sufficiently relevant record was retrieved; absence alone is not a physical contradiction.</div>"
-        sections.append(part)
-    if sections:
-        result += _frontend_details('Actual retrieval queries and reference records', ''.join(sections))
-    evidence = retrieval.get('evidence_markdown')
-    if evidence:
-        result += _frontend_details('Exact evidence supplied to Checker', '<div class="daa-formula">' + _frontend_escape(evidence) + '</div>')
     return result
 
 
@@ -1750,16 +1654,19 @@ def _frontend_audit_html(audit, raw=None):
     result += ''.join(program_notes)
     if reasons:
         result += _frontend_details('Per-variable physical reasoning and program checks', "<div class='daa-result-grid'>" + ''.join(reasons) + '</div>')
-    feedback = audit.get('feedback') or '\n'.join(map(str, audit.get('issues', [])))
-    if feedback:
-        result += _frontend_details('Exact feedback returned to Analyzer', '<div class="daa-formula">' + _frontend_escape(feedback) + '</div>', opened=audit.get('gate_status') in {'RETRY','BLOCKED'})
     return result
 
 
+def _frontend_frames():
+    run = _RUN_PRESENTATION.get()
+    return run.frontend if run is not None else _FRONTEND_PRESENTATION
+
+
 def _frontend_context(stage):
-    if stage not in _FRONTEND_PRESENTATION:
-        _FRONTEND_PRESENTATION[stage] = {'stage':stage, 'round':None, 'status':'running', 'handle':None, 'extras':[]}
-    return _FRONTEND_PRESENTATION[stage]
+    frames = _frontend_frames()
+    if stage not in frames:
+        frames[stage] = {'stage':stage, 'round':None, 'status':'running', 'handle':None, 'extras':[]}
+    return frames[stage]
 
 
 def _frontend_render(stage, context):
@@ -1779,8 +1686,6 @@ def _frontend_render(stage, context):
             body += _frontend_ledger_html(ledger, contract)
         else:
             body += "<div class='daa-summary'>Identifying the output, physical input meanings and named SI dimensions.</div>"
-        if compiled:
-            body += _frontend_details('Ledger identity and advanced structured diagnostics', _frontend_table(['Field','Value'], [('Ledger SHA256',compiled.get('ledger_sha256'))]) + _frontend_raw('Raw Analyzer and compiled contract', {'analyzer':context.get('raw_analyzer'),'compiled':compiled}))
     else:
         retrieval = context.get('retrieval') or {}
         audit = context.get('audit') or {}
@@ -1789,7 +1694,6 @@ def _frontend_render(stage, context):
             rows.append(('Revision limit exhausted', audit.get('retry_budget_exhausted',False)))
         body += "<div class='daa-section-title'>Variable-by-variable physical audit</div>" + _frontend_audit_html(audit, context.get('raw_checker'))
         body += "<div class='daa-section-title'>Retrieval-grounded evidence</div>" + _frontend_retrieval_html(retrieval)
-        body += _frontend_details('Advanced structured diagnostics', _frontend_table(['Field','Value'],[('Ledger SHA256',audit.get('ledger_sha256'))]) + _frontend_raw('Raw Checker response and program gate',{'checker':context.get('raw_checker'),'gate':audit}))
     if context.get('failure'):
         body += '<div class="daa-note"><strong>Failure:</strong> ' + _frontend_escape(context['failure']) + '</div>'
     metrics = "<div class='daa-metrics'>" + ''.join('<div class="daa-metric"><div class="daa-metric-key">' + _frontend_escape(k) + '</div><div class="daa-metric-value">' + _frontend_escape(v) + '</div></div>' for k,v in rows) + '</div>'
@@ -1813,7 +1717,7 @@ def _frontend_update(stage):
 def _frontend_flush_pending():
     """Emit the first Stage01 slot only after the original run header is shown."""
     try:
-        context = _FRONTEND_PRESENTATION.get('01')
+        context = _frontend_frames().get('01')
         if context and context.get('pending_header'):
             context['pending_header'] = False
             _frontend_update('01')
@@ -1821,16 +1725,18 @@ def _frontend_flush_pending():
         print('[Display warning] Pending front-end card: ' + str(exc))
 
 
-def display_frontend_stage(title, *, hyperparameters=None, **options):
+def display_frontend_stage(title, *, stage_label=None, hyperparameters=None, **options):
     """Render only; a display failure never changes scientific execution."""
     try:
         if not _workflow_ui_enabled(hyperparameters):
             return
-        stage = '01' if ('1/7' in title or 'Stage 01' in title) else '02'
+        stage = str(stage_label).removeprefix('Stage ')
+        if stage not in {'01', '02'}:
+            raise ValueError('A frontend stage label must be Stage 01 or Stage 02.')
         status = options.get('status','running')
         if status == 'running':
             round_value = next((v for k,v in options.get('rows',[]) if 'round' in str(k).lower() or 'attempt' in str(k).lower()),None)
-            _FRONTEND_PRESENTATION[stage] = {'stage':stage,'round':round_value,'status':status,'handle':None,'extras':[], 'pending_header':stage == '01' and round_value == 1}
+            _frontend_frames()[stage] = {'stage':stage,'round':round_value,'status':status,'handle':None,'extras':[], 'pending_header':stage == '01' and round_value == 1}
         context = _frontend_context(stage)
         context['status'] = status
         if status == 'failed':
@@ -1841,7 +1747,7 @@ def display_frontend_stage(title, *, hyperparameters=None, **options):
 
 
 def display_frontend_details(title, value, hyperparameters=None):
-    """Capture the actual payload for formatted display; raw JSON stays closed."""
+    """Capture structured values used by the formatted cards."""
     try:
         if not _workflow_ui_enabled(hyperparameters):
             return
@@ -1851,8 +1757,6 @@ def display_frontend_details(title, value, hyperparameters=None):
         elif title == 'Checker structured response':
             _frontend_context('02')['raw_checker'] = value
             _frontend_update('02')
-        else:
-            display(HTML("<div class='daa-shell daa-frontend'>" + _frontend_raw(title,value) + '</div>'))
     except Exception as exc:
         print('[Display warning] ' + str(title) + ': ' + str(exc))
 
@@ -1894,51 +1798,76 @@ def display_audit_result(audit, hyperparameters=None):
 
 
 def _write_frontend_markdown(handle, state):
-    """Readable report tables; source records and feedback remain complete."""
+    """Write the physical quantities, dimensional matrix and checking decisions."""
     def cell(value):
-        return _frontend_text(value).replace('|', '\\|').replace('\n','<br>')
+        return _frontend_text(value).replace("|", "\\|").replace("\n", "<br>")
+
     def table(headers, rows):
-        handle.write('| ' + ' | '.join(map(cell,headers)) + ' |\n|' + '|'.join(['---']*len(headers)) + '|\n')
+        handle.write("| " + " | ".join(map(cell, headers)) + " |\n|"
+                     + "|".join(["---"] * len(headers)) + "|\n")
         for row in rows:
-            handle.write('| ' + ' | '.join(map(cell,row)) + ' |\n')
-        handle.write('\n')
-    ledger = state.get('dimension_ledger') or {}
-    contract = state.get('dimension_contract') or {}
-    retrieval = state.get('knowledge_retrieval') or {}
-    handle.write('## 2. Dimensional formulation and physical audit\n\n')
-    table(['Field','Value'],[('Output',ledger.get('output_variable_name',state.get('analyzed_output_var'))),('Output reasoning',ledger.get('output_variable_reasoning',state.get('analyzed_output_reasoning'))),('Input order',ledger.get('input_variable_names',state.get('analyzed_input_vars'))),('n / r / k',str(contract.get('n'))+' / '+str(contract.get('r'))+' / '+str(contract.get('k'))),('Ledger SHA256',state.get('dimension_ledger_sha256'))])
-    if ledger.get('variables'):
-        handle.write('### Physical input ledger\n\n')
-        table(['CSV input','Physical quantity','Physical definition','Named SI dimensions'],[[v.get('csv_name'),v.get('quantity_name'),v.get('physical_definition'),_frontend_si(v.get('si_exponents'))] for v in ledger['variables']])
-        handle.write('? means unknown, never zero.\n\n')
-    if contract.get('D_exact') is not None:
-        handle.write('### Compiled dimensional matrix\n\n')
-        table(['SI base / input']+list(contract.get('var_names') or []),[[b]+list(row) for b,row in zip(contract.get('row_order') or [],contract['D_exact'])])
+            handle.write("| " + " | ".join(map(cell, row)) + " |\n")
+        handle.write("\n")
+
+    ledger = state.get("dimension_ledger") or {}
+    contract = state.get("dimension_contract") or {}
+    retrieval = state.get("knowledge_retrieval") or {}
+    handle.write("## 2. Dimensional formulation and physical audit\n\n")
+    table(["Field", "Value"], [
+        ("Output", ledger.get("output_variable_name", state.get("analyzed_output_var"))),
+        ("Output reasoning", ledger.get("output_variable_reasoning", state.get("analyzed_output_reasoning"))),
+        ("Input order", ledger.get("input_variable_names", state.get("analyzed_input_vars"))),
+        ("n / r / k", str(contract.get("n")) + " / " + str(contract.get("r")) + " / " + str(contract.get("k"))),
+    ])
+    if ledger.get("variables"):
+        handle.write("### Physical quantities and dimensions\n\n")
+        table(["Input variable", "Physical quantity", "Physical definition", "SI dimensions"], [
+            [variable.get("csv_name"), variable.get("quantity_name"),
+             variable.get("physical_definition"), _frontend_si(variable.get("si_exponents"))]
+            for variable in ledger["variables"]
+        ])
+    if contract.get("D_exact") is not None:
+        handle.write("### Dimensional matrix\n\n")
+        table(["SI base / input"] + list(contract.get("var_names") or []), [
+            [base] + list(row)
+            for base, row in zip(contract.get("row_order") or [], contract["D_exact"])
+        ])
     else:
-        handle.write('No numeric dimensional matrix is available for unresolved coordinates.\n\n')
-    history = state.get('dimension_audit_history') or ([state['dimension_audit']] if state.get('dimension_audit') else [])
-    for number,audit in enumerate(history,1):
-        handle.write('### Physical audit round '+str(number)+'\n\n')
-        table(['Field','Value'],[('Program decision',audit.get('gate_status')),('Revision limit exhausted',audit.get('retry_budget_exhausted',False)),('Ledger SHA256',audit.get('ledger_sha256'))])
-        checker = {v.get('csv_name'):v for v in (audit.get('checker_audit') or {}).get('variables',[])}
-        table(['Input','Checker decision','Candidate SI exponents','Suggested SI','Coordinate changes','Evidence IDs / reason'],[[v.get('csv_name'),v.get('decision'),_frontend_si(v.get('before')),_frontend_si(v.get('suggested')),'; '.join(str(b)+': '+str(d.get('before'))+' -> '+str(d.get('suggested')) for b,d in (v.get('coordinate_diff') or {}).items()),_frontend_text(v.get('referenced_entry_ids'))+'; '+str(checker.get(v.get('csv_name'),{}).get('reason','Not recorded'))] for v in audit.get('variable_results',[])])
-        feedback=audit.get('feedback') or '\n'.join(map(str,audit.get('issues',[])))
-        if feedback:
-            handle.write('<details><summary>Exact feedback returned to Analyzer</summary>\n\n'+str(feedback)+'\n\n</details>\n\n')
-    handle.write('### Actual retrieval evidence\n\n')
-    table(['Field','Observed value'],[('Status',retrieval.get('status')),('Modes',retrieval.get('retrieval_modes')),('Embedding status',retrieval.get('embedding_status')),('Retrieved records',retrieval.get('n_retrieved_records'))])
-    for name,query in (retrieval.get('queries_by_variable') or {}).items():
-        handle.write('#### Input '+str(name)+' — exact query\n\n')
-        table(['Query field','Actual value'],_frontend_query_rows(query))
-        table(['Query identity','Value'],[('SHA256',(retrieval.get('query_sha256_by_variable') or {}).get(name)),('Observed in retriever',(retrieval.get('query_observed_in_retriever_by_variable') or {}).get(name))])
-    for name,records in (retrieval.get('matches_by_variable') or {}).items():
-        for record in records:
-            handle.write('#### '+str(name)+' — '+str(record.get('canonical_quantity','Retrieved record'))+'\n\n')
-            table(['Record field','Retrieved value'],[(k,record.get(k)) for k in ('entry_id','definition','si_dimension','dimension_vector','si_unit','domain','ambiguity_notes','source','source_identifier','lexical_score','semantic_score','hybrid_score','retrieval_mode')])
-    evidence=retrieval.get('evidence_markdown')
-    if evidence:
-        handle.write('<details><summary>Exact Checker-visible evidence</summary>\n\n'+str(evidence)+'\n\n</details>\n\n')
-    handle.write('<details><summary>Advanced structured front-end diagnostics</summary>\n\n```json\n'+json.dumps({'ledger':ledger,'contract':contract,'audit_history':history},ensure_ascii=False,indent=2,default=str)+'\n```\n\n</details>\n\n')
+        handle.write("No numeric dimensional matrix is available for unresolved coordinates.\n\n")
+
+    history = state.get("dimension_audit_history") or (
+        [state["dimension_audit"]] if state.get("dimension_audit") else []
+    )
+    for number, audit in enumerate(history, 1):
+        handle.write("### Physical audit round " + str(number) + "\n\n")
+        table(["Field", "Value"], [
+            ("Program decision", audit.get("gate_status")),
+            ("Revision limit exhausted", audit.get("retry_budget_exhausted", False)),
+        ])
+        checker = {
+            variable.get("csv_name"): variable
+            for variable in (audit.get("checker_audit") or {}).get("variables", [])
+        }
+        table(["Input", "Dimensional-checking decision", "Candidate SI exponents",
+               "Suggested SI", "Coordinate changes", "Evidence IDs / reason"], [
+            [
+                variable.get("csv_name"), variable.get("decision"),
+                _frontend_si(variable.get("before")), _frontend_si(variable.get("suggested")),
+                "; ".join(str(base) + ": " + str(change.get("before")) + " -> "
+                          + str(change.get("suggested"))
+                          for base, change in (variable.get("coordinate_diff") or {}).items()),
+                _frontend_text(variable.get("referenced_entry_ids")) + "; "
+                + str(checker.get(variable.get("csv_name"), {}).get("reason", "Not recorded")),
+            ]
+            for variable in audit.get("variable_results", [])
+        ])
+    handle.write("### Retrieval-grounded evidence\n\n")
+    table(["Retrieval", "Observed value"], [
+        ("Status", retrieval.get("status")),
+        ("Modes", retrieval.get("retrieval_modes")),
+        ("Embedding status", retrieval.get("embedding_status")),
+        ("Retrieved records", retrieval.get("n_retrieved_records")),
+    ])
 
 
 def display_dimagent_graph(graph=None):
@@ -1947,214 +1876,30 @@ def display_dimagent_graph(graph=None):
     display(Image(graph.get_graph().draw_mermaid_png()))
 
 
-def _recorded_costs_summary(provenance):
-    """Aggregate recorded fields only; unknown usage never becomes a free call."""
-    attempts = list(provenance.get("http_attempts") or [])
-
-    def summarize(rows):
-        known = [row.get("total_tokens") for row in rows]
-        return {
-            "attempts": len(rows),
-            "successes": sum(row.get("outcome") == "http_success" for row in rows),
-            "failures": sum(row.get("outcome") in {"http_error", "transport_error"} for row in rows),
-            "input_tokens": sum(row["input_tokens"] for row in rows if row.get("input_tokens") is not None),
-            "output_tokens": sum(row["output_tokens"] for row in rows if row.get("output_tokens") is not None),
-            "total_tokens": sum(value for value in known if value is not None),
-            "missing_input": sum(row.get("input_tokens") is None for row in rows),
-            "missing_output": sum(row.get("output_tokens") is None for row in rows),
-            "missing_total": sum(value is None for value in known),
-            "seconds": sum(float(row.get("duration_seconds") or 0.0) for row in rows),
-            "missing_seconds": sum(row.get("duration_seconds") is None for row in rows),
-            "known_retry_attempts": sum((row.get("sdk_retry_index") or 0) > 0 for row in rows),
-        }
-
-    groups = {}
-    for row in attempts:
-        key = (row.get("node") or "Unattributed", row.get("kind") or "unknown", row.get("requested_model") or "Not recorded")
-        groups.setdefault(key, []).append(row)
-    return {
-        "all": summarize(attempts),
-        "llm": summarize([row for row in attempts if row.get("kind") == "llm"]),
-        "embedding": summarize([row for row in attempts if row.get("kind") == "embedding"]),
-        "groups": [(key, summarize(rows)) for key, rows in groups.items()],
-    }
-
-
-def _recorded_token_text(value, missing=0, attempts=0):
-    if attempts and missing == attempts:
-        return "Not reported"
-    text = f"{int(value):,}"
-    return text + " + unreported" if missing else text
-
-
-def _recorded_seconds_text(value, missing=0, attempts=0):
-    if value is None or (attempts and missing == attempts):
-        return "Not recorded"
-    text = f"{float(value):.3f}"
-    return text + " + unrecorded" if missing else text
-
-
-def _recorded_costs_rows(provenance):
-    role_names = {
-        "Analyzer": "Semantic parsing", "Hallu_Checker": "Dimensional checking",
-        "Output_Binding_Checker": "Output column check",
-        "Workflow_Planner": "Planner", "Workflow_Report": "Model output",
-    }
-    rows = []
-    for (node, kind, model), stats in _recorded_costs_summary(provenance)["groups"]:
-        role = role_names.get(node, node)
-        if kind == "embedding":
-            role += " / RAG embeddings"
-        rows.append([
-            role, model, stats["attempts"],
-            str(stats["successes"]) + " / " + str(stats["failures"]),
-            _recorded_token_text(stats["input_tokens"], stats["missing_input"], stats["attempts"]),
-            "Not applicable" if kind == "embedding" else _recorded_token_text(stats["output_tokens"], stats["missing_output"], stats["attempts"]),
-            _recorded_token_text(stats["total_tokens"], stats["missing_total"], stats["attempts"]),
-            _recorded_seconds_text(stats["seconds"], stats["missing_seconds"], stats["attempts"]),
-        ])
-    return rows
-
-
-def _recorded_provenance_identity(provenance):
-    dataset = provenance.get("dataset") or {}
-    rows = [
-        ("Run ID", provenance.get("run_id")),
-        ("Code release", provenance.get("release")),
-        ("Workflow status", provenance.get("workflow_status")),
-        ("Numerical result status", provenance.get("scientific_status")),
-        ("Started (UTC)", provenance.get("started_utc")),
-        ("Finished (UTC)", provenance.get("finished_utc")),
-        ("Data file", dataset.get("name")),
-        ("Data SHA256", dataset.get("sha256")),
-        ("Problem SHA256", provenance.get("problem_sha256")),
-        ("Manual-parameter SHA256", provenance.get("manual_hyperparams_sha256")),
-        ("Scientific-engine fingerprint", provenance.get("engine_sha256")),
-        ("LangSmith tracing configured", provenance.get("tracing_enabled")),
-    ]
-    for role, model in (provenance.get("model_configuration") or {}).items():
-        rows.append((str(role).replace("_", " ").capitalize() + " model", model))
-    for package, version in (provenance.get("package_versions") or {}).items():
-        rows.append(("Package: " + str(package), version))
-    return rows
-
-
-def _recorded_attempt_rows(provenance):
-    return [[
-        row.get("attempt_id"), row.get("node"), row.get("kind"),
-        row.get("requested_model"), row.get("response_model"),
-        row.get("http_status"), row.get("outcome"), row.get("sdk_retry_index"),
-        row.get("input_tokens"), row.get("output_tokens"), row.get("total_tokens"),
-        row.get("cached_input_tokens"), row.get("reasoning_tokens"),
-        _recorded_seconds_text(row.get("duration_seconds")), row.get("error_type"),
-        row.get("response_id"), row.get("request_sha256"),
-    ] for row in provenance.get("http_attempts") or []]
-
-
-def _recorded_costs_html(provenance):
-    """Use the existing publication card style; keep detailed receipts closed."""
-    summary = _recorded_costs_summary(provenance)
-    llm, embedding, total = summary["llm"], summary["embedding"], summary["all"]
-    status = str(provenance.get("status") or "not_recorded")
-    completed = status in {"completed", "success"}
-    failed = status in {"failed", "blocked", "terminal_unresolved", "basis_failed"}
-    tone, _, badge_class = _status_style("completed" if completed else "failed" if failed else "running")
-    http_time = _recorded_seconds_text(total["seconds"], total["missing_seconds"], total["attempts"])
-    metrics = [
-        ("LLM HTTP attempts", llm["attempts"]),
-        ("LLM reported tokens", _recorded_token_text(llm["total_tokens"], llm["missing_total"], llm["attempts"])),
-        ("Embedding HTTP attempts", embedding["attempts"]),
-        ("Embedding reported tokens", _recorded_token_text(embedding["total_tokens"], embedding["missing_total"], embedding["attempts"])),
-        ("Cumulative HTTP time", http_time if http_time == "Not recorded" else http_time + " s"),
-        ("Workflow wall time", "Not recorded" if provenance.get("wall_seconds") is None else f"{float(provenance['wall_seconds']):.3f} s"),
-    ]
-    metrics_html = "<div class='daa-metrics'>" + "".join(
-        "<div class='daa-metric'><div class='daa-metric-key'>" + _frontend_escape(key)
-        + "</div><div class='daa-metric-value'>" + _frontend_escape(value) + "</div></div>"
-        for key, value in metrics
-    ) + "</div>"
-    rows = _recorded_costs_rows(provenance)
-    usage_table = _frontend_table(
-        ["Role / service", "Requested model", "HTTP attempts", "2xx / failures", "Input tokens", "Output tokens", "Reported total", "HTTP time (s)"], rows,
-    ) if rows else "<div class='daa-note'>No model or embedding HTTP attempts were recorded for this run.</div>"
-    missing_note = (
-        f"{total['missing_total']} attempt(s) lack a reported total. Known tokens are shown as a partial total; missing usage is not treated as zero cost. "
-        if total["missing_total"] else ""
-    )
-    note = (
-        missing_note
-        + "HTTP attempts include native SDK retries. A 2xx response records transport success; parsing and physics validation may still fail. "
-        + "Input tokens may include cached input; output tokens may include reasoning. These subsets are not added again. "
-        + "Cumulative HTTP time excludes retry backoff and can overlap across concurrent requests. Workflow wall time includes numerical execution. "
-        + "Only observed model/embedding requests are counted; Mermaid rendering and LangSmith telemetry are outside this ledger. "
-        + "Monetary charges are not estimated without provider billing or a configured price schedule."
-    )
-    timings = _frontend_table(
-        ["Workflow node", "Visit", "Status", "Wall time (s)", "Error type"],
-        [[item.get("node"), item.get("visit"), item.get("status"), _recorded_seconds_text(item.get("duration_seconds")), item.get("error_type")] for item in provenance.get("node_timings") or []],
-    )
-    attempt_table = _frontend_table(
-        ["Attempt", "Node", "Service", "Requested model", "Returned model", "HTTP", "Outcome", "SDK retry index", "Input", "Output", "Total", "Cached input subset", "Reasoning output subset", "Seconds", "Error type", "Response ID", "Request SHA256"],
-        _recorded_attempt_rows(provenance),
-    )
-    details = _frontend_details(
-        "Run identity, configured models and software versions",
-        _frontend_table(["Recorded field", "Value"], _recorded_provenance_identity(provenance)),
-    ) + _frontend_details("Workflow timing by node", timings) + _frontend_details(
-        "Individual HTTP attempts and token breakdown", attempt_table,
-    ) + _frontend_raw("Complete provenance record", provenance)
-    warnings_html = ""
-    if provenance.get("observation_warnings"):
-        warnings_html = "<div class='daa-note'><strong>Recording limitations:</strong> " + _frontend_escape(provenance["observation_warnings"]) + "</div>"
-    return (
-        "<div class='daa-shell daa-recorded-costs'><section class='daa-card' data-tone='" + tone + "'>"
-        + "<div class='daa-card-head'><div><div class='daa-card-label'>Run record</div>"
-        + "<h3 class='daa-card-title'>Run provenance and recorded costs</h3></div>"
-        + "<span class='daa-status " + badge_class + "'>" + _frontend_escape(status.replace("_", " ")) + "</span></div>"
-        + "<div class='daa-summary'>Recorded API use, workflow timing and identities for this invocation.</div>"
-        + metrics_html + "<div class='daa-section-title'>Model and embedding usage</div>" + usage_table
-        + "<div class='daa-note'>" + _frontend_escape(note) + "</div>" + warnings_html + details
-        + "</section></div>"
-    )
-
-
 def display_run_provenance(state=None):
-    """Display a saved run or the latest partial record, without calling APIs."""
+    """Display saved execution time and API usage with the current report renderer."""
     provenance = _provenance.get_run_provenance(state)
     if not provenance:
-        display(HTML("<div class='daa-shell'><div class='daa-note'>No run provenance is available. Invoke the graph to record a new run.</div></div>"))
         return None
-    _inject_agent_editorial_styles()
-    display(HTML(_recorded_costs_html(provenance)))
+    from .reports import _cost_sections, render_report_content, report_styles
+
+    sections = _cost_sections(provenance)
+    display(HTML(report_styles() + render_report_content(
+        sections, (), fallback_html=("",),
+    )))
     return provenance
 
 
 def _write_run_provenance_markdown(handle, state):
-    """Append readable costs and a lossless metadata ledger to the existing MD."""
+    """Embed the current execution-time and API-usage section in Markdown."""
     provenance = _provenance.get_run_provenance(state)
     if not provenance:
         return
+    from .reports import _cost_sections, render_report_content, report_styles
 
-    def cell(value):
-        return _frontend_text(value).replace("|", "\\|").replace("\n", "<br>")
-
-    def table(headers, rows):
-        handle.write("| " + " | ".join(map(cell, headers)) + " |\n|" + "|".join(["---"] * len(headers)) + "|\n")
-        for row in rows:
-            handle.write("| " + " | ".join(map(cell, row)) + " |\n")
-        handle.write("\n")
-
-    handle.write("\n## Run provenance and recorded costs\n\n")
-    table(["Recorded field", "Value"], [("Status", provenance.get("status")), ("Workflow wall time (s)", provenance.get("wall_seconds"))] + _recorded_provenance_identity(provenance))
-    table(["Role / service", "Requested model", "HTTP attempts", "2xx / failures", "Input tokens", "Output tokens", "Reported total", "HTTP time (s)"], _recorded_costs_rows(provenance))
-    handle.write("Counts include native SDK HTTP retries. A 2xx response does not establish parsing or physics success. Missing usage is unreported, not zero cost. Cached input and reasoning output are subsets, not additional tokens. Cumulative HTTP time excludes retry backoff; workflow wall time includes numerical work. Mermaid rendering and LangSmith telemetry are outside this ledger. No monetary charge is estimated.\n\n")
-    if provenance.get("observation_warnings"):
-        handle.write("Recording limitations: " + cell(provenance["observation_warnings"]) + "\n\n")
-    handle.write("<details><summary>Workflow timing by node</summary>\n\n")
-    table(["Node", "Visit", "Status", "Seconds", "Error type"], [[item.get("node"), item.get("visit"), item.get("status"), item.get("duration_seconds"), item.get("error_type")] for item in provenance.get("node_timings") or []])
-    handle.write("</details>\n\n<details><summary>Complete provenance record</summary>\n\n```json\n")
-    handle.write(json.dumps(provenance, ensure_ascii=False, indent=2, default=str))
-    handle.write("\n```\n\n</details>\n\n")
+    handle.write(report_styles() + render_report_content(
+        _cost_sections(provenance), (), fallback_html=("",),
+    ) + "\n\n")
 
 
 # Conventional public name; the original remains available for compatibility.
